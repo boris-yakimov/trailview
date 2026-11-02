@@ -186,6 +186,58 @@ describe("TrailviewStack without Identity Center app yet", () => {
   });
 });
 
+describe("local Cognito users", () => {
+  const webConfig = (overrides: Partial<TrailviewConfig>) => {
+    const config = validateConfig({ ...base, ...overrides });
+    return new TrailviewStack(new App(), "S", { env: { account: config.account, region: config.region }, config, webAssetPath: web }).webConfig;
+  };
+
+  it("enabled alone: Cognito login, strong passwords, TOTP MFA required, no self sign-up", () => {
+    const t = synth({ localUsers: { enabled: true } });
+    t.hasResourceProperties("AWS::Cognito::UserPool", {
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },
+      MfaConfiguration: "ON",
+      EnabledMfas: ["SOFTWARE_TOKEN_MFA"],
+      Policies: {
+        PasswordPolicy: Match.objectLike({
+          MinimumLength: 14,
+          RequireSymbols: true,
+          RequireNumbers: true,
+          RequireUppercase: true,
+          RequireLowercase: true,
+          TemporaryPasswordValidityDays: 3,
+        }),
+      },
+    });
+    t.hasResourceProperties("AWS::Cognito::UserPoolClient", {
+      SupportedIdentityProviders: ["COGNITO"],
+      ExplicitAuthFlows: ["ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"],
+    });
+  });
+
+  it("can relax MFA explicitly", () => {
+    synth({ localUsers: { enabled: true, mfa: "optional" } }).hasResourceProperties("AWS::Cognito::UserPool", {
+      MfaConfiguration: "OPTIONAL",
+    });
+  });
+
+  it("alongside Identity Center: both providers, login page not skipped", () => {
+    const t = synth({ ...withSaml, localUsers: { enabled: true } });
+    t.hasResourceProperties("AWS::Cognito::UserPoolClient", { SupportedIdentityProviders: ["COGNITO", "IdentityCenter"] });
+    expect(webConfig({ ...withSaml, localUsers: { enabled: true } }).identityProvider).toBeNull();
+  });
+
+  it("disabled with Identity Center: federated only and login goes straight to Identity Center", () => {
+    const t = synth({ ...withSaml, localUsers: { enabled: false } });
+    t.hasResourceProperties("AWS::Cognito::UserPoolClient", { SupportedIdentityProviders: ["IdentityCenter"] });
+    expect(webConfig({ ...withSaml, localUsers: { enabled: false } }).identityProvider).toBe("IdentityCenter");
+  });
+
+  it("rejects an invalid MFA mode", () => {
+    expect(() => validateConfig({ ...base, localUsers: { enabled: true, mfa: "sms" as "off" } })).toThrow(/localUsers.mfa/);
+  });
+});
+
 describe("LookupRoleStack", () => {
   it("trusts only the ingest role and grants read-only lookups", () => {
     const app = new App();

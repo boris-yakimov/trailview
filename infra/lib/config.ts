@@ -28,6 +28,15 @@ export interface TrailviewConfig {
   };
   /** ARN of TrailviewLookupRole (Organizations + Identity Store read). Optional; without it no names are resolved. */
   lookupRoleArn?: string;
+  /**
+   * Local Cognito users (temporary, until the Identity Center app is set up). Users are created
+   * with scripts/create-user.sh; there is no self sign-up. Default: disabled.
+   */
+  localUsers?: {
+    enabled: boolean;
+    /** TOTP MFA for local users. Default "required". */
+    mfa?: "required" | "optional" | "off";
+  };
   /** Account that will host TrailviewLookupRole (used by TrailviewLookupRoleStack). */
   lookupRoleAccount?: string;
   /** Event retention in days. Default 90. */
@@ -65,6 +74,8 @@ export function validateConfig(c: TrailviewConfig): TrailviewConfig {
     errors.push("logPrefix must not start or end with '/'");
   if (c.retentionDays !== undefined && (c.retentionDays < 1 || c.retentionDays > 3650))
     errors.push("retentionDays must be 1..3650");
+  if (c.localUsers?.mfa && !["required", "optional", "off"].includes(c.localUsers.mfa))
+    errors.push("localUsers.mfa must be required, optional or off");
   if (!c.tags || Object.keys(c.tags).length === 0) errors.push("tags are required");
   if (errors.length) throw new Error(`Invalid trailview config:\n - ${errors.join("\n - ")}`);
   return c;

@@ -42,14 +42,23 @@ Try the normalizer on a downloaded log file: `cd services && PYTHONPATH=src .ven
    This turns on S3 → EventBridge notifications for the log bucket. Existing notification targets are preserved.
    The log KMS key policy must let IAM policies in this account grant `kms:Decrypt`; if it doesn't, add the
    `trailview-ingest` and `trailview-api` roles (stack outputs) to the key policy.
-3. Create the Identity Center application (console, in the Identity Center admin account):
-   - Applications → Add application → *I have an application I want to set up* → SAML 2.0, name `trailview`.
-   - Application start URL: the `Url` output. Application ACS URL: `SamlAcsUrl` output. Application SAML audience: `SamlAudience` output.
-   - Copy the *IAM Identity Center SAML metadata file* URL into `identityCenter.samlMetadataUrl`.
-   - Attribute mappings: `Subject` → `${user:email}` (format `emailAddress`); `email` → `${user:email}`; `name` → `${user:name}`; `groups` → `${user:groups}`.
-   - Assigned users and groups: only the admin group. Users outside it can't get past Identity Center.
-   - Optional defense in depth: set `identityCenter.adminGroupId` to the group's ID; the API then also checks the `groups` claim.
-   - Redeploy `TrailviewStack`. Until this step the UI has no working sign-in (no users, no self sign-up).
+3. Sign-in. Pick one, or use both:
+   - **Local Cognito users (temporary).** Set `"localUsers": { "enabled": true, "mfa": "required" }`, redeploy, then
+     `AWS_PROFILE=<log-archive> scripts/manage-user.sh create <email>`. The user gets a temporary password by email
+     (valid 3 days). At first sign-in they choose a new password (at least 14 characters, all character classes) and
+     enroll an authenticator app (TOTP). Other commands: `list`, `reset`, `disable`, `delete`. There is no self sign-up
+     and no self-service password recovery. When Identity Center is set up, set `enabled: false` and delete the local users.
+   - **Identity Center application** (console, in the Identity Center admin account):
+     - Applications → Add application → *I have an application I want to set up* → SAML 2.0, name `trailview`.
+     - Application start URL: the `Url` output. Application ACS URL: `SamlAcsUrl` output. Application SAML audience: `SamlAudience` output.
+     - Copy the *IAM Identity Center SAML metadata file* URL into `identityCenter.samlMetadataUrl`.
+     - Attribute mappings: `Subject` → `${user:email}` (format `emailAddress`); `email` → `${user:email}`; `name` → `${user:name}`; `groups` → `${user:groups}`.
+     - Assigned users and groups: only the admin group. Users outside it can't get past Identity Center.
+     - Optional defense in depth: set `identityCenter.adminGroupId` to the group's ID; the API then also checks the `groups` claim.
+       Local users have no `groups` claim, so leave it empty while local users are enabled.
+     - Redeploy `TrailviewStack`. With local users disabled, sign-in goes straight to Identity Center; with both enabled,
+       the Cognito login page offers both.
+   - Without either, the UI has no working sign-in (no users, no self sign-up).
 4. Optional, for display and account names: `AWS_PROFILE=<lookup-account> scripts/deploy-lookup-role.sh <name>.local`,
    put the printed ARN in `lookupRoleArn`, redeploy. The role trusts only `trailview-ingest` and can only
    list accounts and read Identity Store users. Without it, accounts show as IDs.
@@ -71,6 +80,7 @@ Try the normalizer on a downloaded log file: `cd services && PYTHONPATH=src .ven
 ## Security notes
 
 - Every API route requires a Cognito JWT (HTTP API JWT authorizer); the API is reached same-origin through CloudFront.
-- Cognito has no local users and self sign-up is disabled; sign-in is federated only to the Identity Center app.
+- Cognito has no self sign-up. Sign-in is federated to the Identity Center app and/or local users created by an
+  admin (14+ character passwords, TOTP MFA required by default, SRP only, no self-service recovery).
 - The raw event endpoint only reads CloudTrail log keys under the trail prefix; Lambda roles can read only that prefix and decrypt only via S3.
 - Timeline items store request parameters truncated to 2 KB; CloudTrail already redacts secret values.

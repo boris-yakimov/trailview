@@ -14,6 +14,10 @@
   },
   "lookupRoleArn": "",
   "lookupRoleAccount": "222222222222",
+  "localUsers": {
+    "enabled": false,
+    "mfa": "required"
+  },
   "retentionDays": 90,
   "alarmEmail": "",
   "monthlyBudgetUsd": 25,

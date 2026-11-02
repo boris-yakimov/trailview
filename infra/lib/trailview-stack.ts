@@ -45,6 +45,9 @@ export const API_ROLE_NAME = "trailview-api";
 const INGEST_TIMEOUT = Duration.minutes(2);
 
 export class TrailviewStack extends Stack {
+  /** Runtime configuration served to the SPA as /config.json. */
+  public readonly webConfig: Record<string, unknown>;
+
   constructor(scope: Construct, id: string, props: TrailviewStackProps) {
     super(scope, id, props);
     const c = props.config;
@@ -172,13 +175,28 @@ export class TrailviewStack extends Stack {
     );
 
     // ---------------------------------------------------------------- auth
+    const localUsers = c.localUsers?.enabled === true;
+    const mfa = c.localUsers?.mfa ?? "required";
     const userPool = new cognito.UserPool(this, "UserPool", {
       userPoolName: "trailview",
       selfSignUpEnabled: false,
       featurePlan: cognito.FeaturePlan.LITE,
       signInAliases: { email: true },
       customAttributes: { groups: new cognito.StringAttribute({ maxLen: 2048, mutable: true }) },
+      // Local users only: admins create them (scripts/create-user.sh) and reset passwords
+      // with admin-set-user-password; there is no self-service recovery.
       accountRecovery: cognito.AccountRecovery.NONE,
+      passwordPolicy: {
+        minLength: 14,
+        requireLowercase: true,
+        requireUppercase: true,
+        requireDigits: true,
+        requireSymbols: true,
+        tempPasswordValidity: Duration.days(3),
+      },
+      // MFA applies to local users only; federated users authenticate at Identity Center.
+      mfa: mfa === "required" ? cognito.Mfa.REQUIRED : mfa === "optional" ? cognito.Mfa.OPTIONAL : cognito.Mfa.OFF,
+      mfaSecondFactor: mfa === "off" ? undefined : { otp: true, sms: false },
       removalPolicy,
     });
     const domainPrefix = `trailview-${c.account}`;
@@ -279,13 +297,15 @@ export class TrailviewStack extends Stack {
       generateSecret: false,
       preventUserExistenceErrors: true,
       enableTokenRevocation: true,
-      authFlows: {},
+      // SRP only (no plaintext password flows); the managed login page does not depend on these.
+      authFlows: { userSrp: true },
       idTokenValidity: Duration.hours(1),
       accessTokenValidity: Duration.hours(1),
       refreshTokenValidity: Duration.hours(8),
-      supportedIdentityProviders: idp
-        ? [cognito.UserPoolClientIdentityProvider.custom(IDP_NAME)]
-        : [cognito.UserPoolClientIdentityProvider.COGNITO],
+      supportedIdentityProviders: [
+        ...(localUsers || !idp ? [cognito.UserPoolClientIdentityProvider.COGNITO] : []),
+        ...(idp ? [cognito.UserPoolClientIdentityProvider.custom(IDP_NAME)] : []),
+      ],
       oAuth: {
         flows: { authorizationCodeGrant: true },
         scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL, cognito.OAuthScope.PROFILE],
@@ -327,6 +347,15 @@ export class TrailviewStack extends Stack {
     stage.defaultRouteSettings = { throttlingRateLimit: 20, throttlingBurstLimit: 40 };
 
     // ---------------------------------------------------------------- SPA deploy
+    this.webConfig = {
+      region: c.region,
+      authority: `https://cognito-idp.${c.region}.amazonaws.com/${userPool.userPoolId}`,
+      clientId: client.userPoolClientId,
+      cognitoDomain: `https://${cognitoHost}`,
+      // Skip the Cognito login page and go straight to Identity Center only when local users are off.
+      identityProvider: idp && !localUsers ? IDP_NAME : null,
+      apiBase: "/api",
+    };
     new s3deploy.BucketDeployment(this, "WebDeploy", {
       destinationBucket: webBucket,
       distribution,
@@ -334,14 +363,7 @@ export class TrailviewStack extends Stack {
       memoryLimit: 256,
       sources: [
         s3deploy.Source.asset(props.webAssetPath),
-        s3deploy.Source.jsonData("config.json", {
-          region: c.region,
-          authority: `https://cognito-idp.${c.region}.amazonaws.com/${userPool.userPoolId}`,
-          clientId: client.userPoolClientId,
-          cognitoDomain: `https://${cognitoHost}`,
-          identityProvider: idp ? IDP_NAME : null,
-          apiBase: "/api",
-        }),
+        s3deploy.Source.jsonData("config.json", this.webConfig),
       ],
     });
 
@@ -397,6 +419,7 @@ export class TrailviewStack extends Stack {
     const out = (id: string, value: string, description?: string) => new CfnOutput(this, id, { value, description });
     out("Url", siteUrl, "trailview UI");
     out("UserPoolId", userPool.userPoolId);
+    out("LocalUsers", localUsers ? `enabled (MFA ${mfa})` : "disabled");
     out("ClientId", client.userPoolClientId);
     out("CognitoDomain", `https://${cognitoHost}`);
     out("SamlAudience", `urn:amazon:cognito:sp:${userPool.userPoolId}`, "Identity Center app: Application SAML audience");
