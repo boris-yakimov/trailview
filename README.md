@@ -4,7 +4,73 @@ trailview: per-user activity timeline for AWS Organizations users managed via IA
 It shows sign-ins, the accounts and permission sets used, every API call, and S3 object access as a timeline per user.
 Serverless and pay-per-use, deployed into the Log Archive account.
 
-Status: planning, see [docs/PLAN.md](docs/PLAN.md).
-
 - [Implementation plan](docs/PLAN.md)
 - [Cost model](docs/COST.md)
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `services/` | Python 3.12 Lambdas: `normalize` (CloudTrail → timeline records), `ingest` (SQS handler), `enrich` (account/user names), `api` (HTTP API) |
+| `infra/` | CDK (TypeScript): `TrailviewStack` (Log Archive account), `TrailviewLookupRoleStack` (lookup account) |
+| `web/` | React + Vite SPA |
+| `scripts/` | `enable-data-events.sh`, `deploy-lookup-role.sh`, `redrive-dlq.sh` |
+
+## Development
+
+```sh
+npm install
+python3 -m venv services/.venv && services/.venv/bin/pip install -e 'services[dev]'
+npm test        # pytest + CDK assertions + web tests
+npm run lint
+```
+
+Try the normalizer on a downloaded log file: `cd services && PYTHONPATH=src .venv/bin/python -m trailview.normalize file.json.gz`.
+
+## Deploy
+
+1. Copy `infra/config/example.json` to `infra/config/<name>.local.json` (git-ignored) and fill it in:
+   bucket, Organization ID, log KMS key ARN (not alias), Identity Store ID, and the tags your SCPs require.
+   Leave `samlMetadataUrl` and `lookupRoleArn` empty on the first deploy.
+2. Deploy into the Log Archive account (bucket region):
+   ```sh
+   export AWS_PROFILE=<log-archive-profile>
+   npx -w infra cdk bootstrap aws://<account>/<region>
+   npm run build -w web
+   npx -w infra cdk deploy TrailviewStack -c config=<name>.local
+   ```
+   This turns on S3 → EventBridge notifications for the log bucket. Existing notification targets are preserved.
+   The log KMS key policy must let IAM policies in this account grant `kms:Decrypt`; if it doesn't, add the
+   `trailview-ingest` and `trailview-api` roles (stack outputs) to the key policy.
+3. Create the Identity Center application (console, in the Identity Center admin account):
+   - Applications → Add application → *I have an application I want to set up* → SAML 2.0, name `trailview`.
+   - Application start URL: the `Url` output. Application ACS URL: `SamlAcsUrl` output. Application SAML audience: `SamlAudience` output.
+   - Copy the *IAM Identity Center SAML metadata file* URL into `identityCenter.samlMetadataUrl`.
+   - Attribute mappings: `Subject` → `${user:email}` (format `emailAddress`); `email` → `${user:email}`; `name` → `${user:name}`; `groups` → `${user:groups}`.
+   - Assigned users and groups: only the admin group. Users outside it can't get past Identity Center.
+   - Optional defense in depth: set `identityCenter.adminGroupId` to the group's ID; the API then also checks the `groups` claim.
+   - Redeploy `TrailviewStack`. Until this step the UI has no working sign-in (no users, no self sign-up).
+4. Optional, for display and account names: `AWS_PROFILE=<lookup-account> scripts/deploy-lookup-role.sh <name>.local`,
+   put the printed ARN in `lookupRoleArn`, redeploy. The role trusts only `trailview-ingest` and can only
+   list accounts and read Identity Store users. Without it, accounts show as IDs.
+5. Optional, for S3 object access: `AWS_PROFILE=<management> scripts/enable-data-events.sh --trail <trail> --region <region>`
+   (dry run), then add `--apply`. It keeps all management events, adds S3 object data events only for
+   `AWSReservedSSO_*` sessions, and saves a backup for `--rollback`. Re-run when accounts are added.
+   If the trail is managed by Terraform, mirror the selectors there or the next apply reverts them.
+
+## Operations
+
+- Ingestion delay is CloudTrail's (about 5–15 minutes). Only events after deployment are collected; retention is `retentionDays` (DynamoDB TTL).
+- Alarms (SNS topic `trailview-alarms`, email via `alarmEmail`): DLQ messages, ingest errors/throttles/backlog, API errors.
+  After fixing a cause, `scripts/redrive-dlq.sh`.
+- Budget `trailview-monthly` filters on the `app` tag. Activate `app` as a cost allocation tag in Billing for it to track spend.
+- Teardown: `npx -w infra cdk destroy TrailviewStack -c config=<name>.local`. With `removalPolicy: "retain"` (default)
+  the table, user pool and web bucket are kept. The log bucket's EventBridge setting is left on; turn it off
+  with `aws s3api put-bucket-notification-configuration` if nothing else uses it.
+
+## Security notes
+
+- Every API route requires a Cognito JWT (HTTP API JWT authorizer); the API is reached same-origin through CloudFront.
+- Cognito has no local users and self sign-up is disabled; sign-in is federated only to the Identity Center app.
+- The raw event endpoint only reads CloudTrail log keys under the trail prefix; Lambda roles can read only that prefix and decrypt only via S3.
+- Timeline items store request parameters truncated to 2 KB; CloudTrail already redacts secret values.

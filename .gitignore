@@ -10,6 +10,7 @@ __pycache__/
 .ruff_cache/
 # Environment-specific deployment configs (account IDs, ARNs)
 infra/config/*.local.json
+infra/cdk-outputs.json
 web/public/config.json
 # Raw CloudTrail samples must never be committed
 samples/

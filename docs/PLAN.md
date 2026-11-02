@@ -174,3 +174,14 @@ Each task is test-driven, ends in a demoable increment, and builds on the previo
 - Guidance: alarms on DLQ depth and Lambda errors and throttles, notifying by SNS email; 14-day log retention; an AWS Budgets alert on tag `app=trailview` (default $25/month, configurable); a DLQ redrive script; a runbook README covering prerequisites, the KMS grant, adding accounts (re-run `enable-data-events.sh`), and teardown.
 - Tests: CDK assertions for the alarms, retention, and budget.
 - Demo: a malformed message triggers the DLQ alarm, and the budget is visible in Billing.
+
+## Implementation notes
+
+Findings from real logs and the first deployment that changed or refined the plan:
+
+- Assumed-role events from Identity Center sessions carry `userIdentity.onBehalfOf.userId`. Portal and sign-in events (`IdentityCenterUser`) carry only the user ID, not the name. The ingester learns the ID-to-name mapping from assumed-role events in the same file and stores it as `UID#<id>` alias items, so most portal events resolve without the lookup role. Unresolved ones are stored under `id:<userId>`.
+- `sts:AssumeRoleWithSAML` into `AWSReservedSSO_*` roles (a `SAMLUser` identity) is recorded as a sign-in into the member account.
+- The lookup role only needs `organizations:ListAccounts`, `identitystore:DescribeUser` and `identitystore:GetUserId`. It can live in an account that is delegated admin for both services instead of the management account.
+- The API is served same-origin through CloudFront at `/api/*`, so no CORS is configured. The SPA fetches `config.json` at runtime, which is written by the deployment.
+- The UI can't sign anyone in until the Identity Center SAML app exists (README, Deploy step 3). Before that, Cognito has no IdP and no users.
+- Lambda functions and the table carry the tags that tagging SCPs require.
