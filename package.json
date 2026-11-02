@@ -1,0 +1,21 @@
+{
+  "name": "trailview",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Per-user activity timeline for AWS Organizations users managed via IAM Identity Center",
+  "workspaces": [
+    "infra",
+    "web"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "npm run build -w web",
+    "test": "npm run test:py && npm test -w infra && npm test -w web",
+    "test:py": "cd services && .venv/bin/pytest -q",
+    "lint": "npm run lint -w infra && npm run lint -w web && cd services && .venv/bin/ruff check .",
+    "synth": "npm run build -w web && npm run synth -w infra",
+    "deploy": "npm run build -w web && npm run deploy -w infra"
+  }
+}

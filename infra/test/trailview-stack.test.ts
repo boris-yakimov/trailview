@@ -1,0 +1,207 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { App } from "aws-cdk-lib";
+import { Match, Template } from "aws-cdk-lib/assertions";
+import { describe, expect, it } from "vitest";
+import { loadConfig, type TrailviewConfig, trailKeyPrefix, validateConfig } from "../lib/config.js";
+import { LookupRoleStack } from "../lib/lookup-role-stack.js";
+import { TrailviewStack } from "../lib/trailview-stack.js";
+
+const base = loadConfig("example", resolve(import.meta.dirname, "..", "config"));
+const web = mkdtempSync(join(tmpdir(), "trailview-web-"));
+writeFileSync(join(web, "index.html"), "<!doctype html>");
+
+function synth(overrides: Partial<TrailviewConfig> = {}) {
+  const config = validateConfig({ ...base, ...overrides, identityCenter: { ...base.identityCenter, ...overrides.identityCenter } });
+  const app = new App();
+  const stack = new TrailviewStack(app, "TrailviewStack", {
+    env: { account: config.account, region: config.region },
+    config,
+    webAssetPath: web,
+  });
+  return Template.fromStack(stack);
+}
+
+const withSaml = {
+  identityCenter: { ...base.identityCenter, samlMetadataUrl: "https://portal.sso.eu-central-1.amazonaws.com/saml/metadata/abc" },
+  lookupRoleArn: "arn:aws:iam::222222222222:role/TrailviewLookupRole",
+};
+
+describe("config", () => {
+  it("rejects invalid values", () => {
+    expect(() => validateConfig({ ...base, account: "123" })).toThrow(/account/);
+    expect(() => validateConfig({ ...base, logKmsKeyArn: "alias/x" })).toThrow(/KMS key ARN/);
+    expect(() => validateConfig({ ...base, logPrefix: "/x/" })).toThrow(/logPrefix/);
+  });
+  it("builds the org trail prefix", () => {
+    expect(trailKeyPrefix(base)).toBe("AWSLogs/o-exampleorg1/");
+    expect(trailKeyPrefix({ ...base, logPrefix: "trail" })).toBe("trail/AWSLogs/o-exampleorg1/");
+  });
+});
+
+describe("TrailviewStack", () => {
+  const t = synth(withSaml);
+
+  it("table: on-demand, TTL, PITR off, tagged", () => {
+    t.hasResourceProperties("AWS::DynamoDB::Table", {
+      TableName: "trailview-events",
+      BillingMode: "PAY_PER_REQUEST",
+      TimeToLiveSpecification: { AttributeName: "ttl", Enabled: true },
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: false },
+      Tags: Match.arrayWith([{ Key: "app", Value: "trailview" }]),
+    });
+  });
+
+  it("every Lambda function carries the tags required by tagging SCPs", () => {
+    const fns = t.findResources("AWS::Lambda::Function");
+    expect(Object.keys(fns).length).toBeGreaterThanOrEqual(3);
+    for (const fn of Object.values(fns)) {
+      expect(fn.Properties.Tags).toEqual(expect.arrayContaining([{ Key: "Application", Value: "trailview" }]));
+    }
+  });
+
+  it("EventBridge rule matches only CloudTrail log files under the org prefix", () => {
+    t.hasResourceProperties("AWS::Events::Rule", {
+      EventPattern: {
+        source: ["aws.s3"],
+        "detail-type": ["Object Created"],
+        detail: {
+          bucket: { name: ["example-cloudtrail-logs"] },
+          object: { key: [{ wildcard: "AWSLogs/o-exampleorg1/*/CloudTrail/*.json.gz" }] },
+        },
+      },
+    });
+  });
+
+  it("enables EventBridge on the existing bucket without taking over its notifications", () => {
+    t.hasResourceProperties("Custom::S3BucketNotifications", {
+      BucketName: "example-cloudtrail-logs",
+      Managed: false,
+      NotificationConfiguration: { EventBridgeConfiguration: {} },
+    });
+  });
+
+  it("ingest queue has a DLQ and SQS-managed encryption", () => {
+    t.hasResourceProperties("AWS::SQS::Queue", {
+      QueueName: "trailview-ingest",
+      SqsManagedSseEnabled: true,
+      RedrivePolicy: { maxReceiveCount: 5, deadLetterTargetArn: Match.anyValue() },
+      VisibilityTimeout: 720,
+    });
+    t.hasResourceProperties("AWS::Lambda::EventSourceMapping", {
+      BatchSize: 10,
+      FunctionResponseTypes: ["ReportBatchItemFailures"],
+    });
+  });
+
+  it("log read access is scoped to the trail prefix and KMS via S3", () => {
+    const policies = Object.values(t.findResources("AWS::IAM::Policy"));
+    const stmts = policies.flatMap((p) => p.Properties.PolicyDocument.Statement);
+    const s3Reads = stmts.filter((s) => [s.Action].flat().includes("s3:GetObject") && JSON.stringify(s.Resource).includes("example-cloudtrail-logs"));
+    expect(s3Reads.length).toBe(2);
+    for (const s of s3Reads) expect(JSON.stringify(s.Resource)).toContain("AWSLogs/o-exampleorg1/*");
+    const kms = stmts.filter((s) => s.Action === "kms:Decrypt");
+    expect(kms.length).toBe(2);
+    for (const s of kms) expect(s.Condition).toEqual({ StringEquals: { "kms:ViaService": "s3.eu-central-1.amazonaws.com" } });
+    expect(stmts.some((s) => s.Action === "sts:AssumeRole" && s.Resource === withSaml.lookupRoleArn)).toBe(true);
+    expect(stmts.some((s) => s.Action === "*" || s.Resource === "*" && String(s.Action).startsWith("s3:"))).toBe(false);
+  });
+
+  it("every API route requires the JWT authorizer", () => {
+    const routes = Object.values(t.findResources("AWS::ApiGatewayV2::Route"));
+    expect(routes.length).toBe(5);
+    for (const r of routes) {
+      expect(r.Properties.AuthorizationType).toBe("JWT");
+      expect(r.Properties.RouteKey).toMatch(/^GET \/api\//);
+    }
+    t.hasResourceProperties("AWS::ApiGatewayV2::Authorizer", { AuthorizerType: "JWT" });
+    // Same-origin through CloudFront: no CORS configuration on the API.
+    t.hasResourceProperties("AWS::ApiGatewayV2::Api", { CorsConfiguration: Match.absent() });
+  });
+
+  it("Cognito: no self sign-up, federated only to Identity Center, code flow", () => {
+    t.hasResourceProperties("AWS::Cognito::UserPool", {
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true },
+      UserPoolTier: "LITE",
+    });
+    t.hasResourceProperties("AWS::Cognito::UserPoolIdentityProvider", { ProviderName: "IdentityCenter", ProviderType: "SAML" });
+    t.hasResourceProperties("AWS::Cognito::UserPoolClient", {
+      GenerateSecret: false,
+      AllowedOAuthFlows: ["code"],
+      SupportedIdentityProviders: ["IdentityCenter"],
+    });
+  });
+
+  it("CloudFront: private S3 via OAC, HTTPS, security headers, uncached API", () => {
+    t.resourceCountIs("AWS::CloudFront::OriginAccessControl", 1);
+    t.hasResourceProperties("AWS::S3::Bucket", {
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true },
+    });
+    t.hasResourceProperties("AWS::CloudFront::ResponseHeadersPolicy", {
+      ResponseHeadersPolicyConfig: {
+        SecurityHeadersConfig: Match.objectLike({
+          ContentSecurityPolicy: Match.objectLike({ ContentSecurityPolicy: Match.stringLikeRegexp("frame-ancestors 'none'") }),
+          FrameOptions: Match.objectLike({ FrameOption: "DENY" }),
+          StrictTransportSecurity: Match.objectLike({ AccessControlMaxAgeSec: 31536000 }),
+        }),
+      },
+    });
+    t.hasResourceProperties("AWS::CloudFront::Distribution", {
+      DistributionConfig: Match.objectLike({
+        DefaultCacheBehavior: Match.objectLike({ ViewerProtocolPolicy: "redirect-to-https" }),
+        CacheBehaviors: [Match.objectLike({ PathPattern: "/api/*", ViewerProtocolPolicy: "https-only", AllowedMethods: ["GET", "HEAD"] })],
+      }),
+    });
+  });
+
+  it("operations: alarms, 14-day log retention, budget", () => {
+    for (const name of ["trailview-dlq-messages", "trailview-ingest-errors", "trailview-ingest-throttles", "trailview-ingest-backlog", "trailview-api-errors"]) {
+      t.hasResourceProperties("AWS::CloudWatch::Alarm", { AlarmName: name });
+    }
+    for (const lg of Object.values(t.findResources("AWS::Logs::LogGroup"))) expect(lg.Properties.RetentionInDays).toBe(14);
+    t.hasResourceProperties("AWS::Budgets::Budget", {
+      Budget: Match.objectLike({ BudgetLimit: { Amount: 25, Unit: "USD" }, CostFilters: { TagKeyValue: ["user:app$trailview"] } }),
+    });
+  });
+
+  it("retains data by default", () => {
+    t.hasResource("AWS::DynamoDB::Table", { DeletionPolicy: "Retain" });
+  });
+});
+
+describe("TrailviewStack without Identity Center app yet", () => {
+  const t = synth();
+  it("creates no IdP and keeps login closed (no self sign-up, no users)", () => {
+    t.resourceCountIs("AWS::Cognito::UserPoolIdentityProvider", 0);
+    t.hasResourceProperties("AWS::Cognito::UserPoolClient", { SupportedIdentityProviders: ["COGNITO"] });
+    t.hasResourceProperties("AWS::Cognito::UserPool", { AdminCreateUserConfig: { AllowAdminCreateUserOnly: true } });
+  });
+  it("does not allow assuming a lookup role", () => {
+    const stmts = Object.values(t.findResources("AWS::IAM::Policy")).flatMap((p) => p.Properties.PolicyDocument.Statement);
+    expect(stmts.some((s) => s.Action === "sts:AssumeRole")).toBe(false);
+  });
+  it("can skip bucket EventBridge enablement", () => {
+    synth({ enableBucketEventBridge: false }).resourceCountIs("Custom::S3BucketNotifications", 0);
+  });
+});
+
+describe("LookupRoleStack", () => {
+  it("trusts only the ingest role and grants read-only lookups", () => {
+    const app = new App();
+    const t = Template.fromStack(new LookupRoleStack(app, "L", { env: { account: "222222222222", region: "eu-central-1" }, config: base }));
+    t.hasResourceProperties("AWS::IAM::Role", {
+      RoleName: "TrailviewLookupRole",
+      AssumeRolePolicyDocument: {
+        Statement: [
+          Match.objectLike({
+            Condition: { ArnEquals: { "aws:PrincipalArn": "arn:aws:iam::111111111111:role/trailview-ingest" } },
+          }),
+        ],
+      },
+    });
+    const stmts = Object.values(t.findResources("AWS::IAM::Policy")).flatMap((p) => p.Properties.PolicyDocument.Statement);
+    const actions = stmts.flatMap((s) => [s.Action].flat());
+    expect(actions.sort()).toEqual(["identitystore:DescribeUser", "identitystore:GetUserId", "organizations:ListAccounts"]);
+  });
+});

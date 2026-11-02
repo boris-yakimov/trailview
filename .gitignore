@@ -1,0 +1,17 @@
+node_modules/
+dist/
+cdk.out/
+coverage/
+*.tsbuildinfo
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+# Environment-specific deployment configs (account IDs, ARNs)
+infra/config/*.local.json
+web/public/config.json
+# Raw CloudTrail samples must never be committed
+samples/
+*.json.gz
+!services/tests/fixtures/*.json.gz
