@@ -20,6 +20,7 @@
   },
   "retentionDays": 90,
   "alarmEmail": "",
+  "allowedCidrs": [],
   "monthlyBudgetUsd": 25,
   "removalPolicy": "retain",
   "extraCallbackUrls": [],

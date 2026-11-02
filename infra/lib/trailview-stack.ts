@@ -30,6 +30,7 @@ import {
 } from "aws-cdk-lib";
 import type { Construct } from "constructs";
 import { type TrailviewConfig, trailKeyPrefix } from "./config.js";
+import { viewerRequestCode } from "./ip-allowlist.js";
 
 export interface TrailviewStackProps extends StackProps {
   config: TrailviewConfig;
@@ -257,14 +258,23 @@ export class TrailviewStack extends Stack {
       },
     });
 
-    // SPA routing only for the web behavior (API 404s must stay 404s).
+    // Viewer-request functions: optional IP allow list on every behavior, SPA routing only for
+    // the web behavior (API 404s must stay 404s).
+    const allowedCidrs = c.allowedCidrs ?? [];
     const spaRewrite = new cloudfront.Function(this, "SpaRewrite", {
       functionName: "trailview-spa-rewrite",
+      comment: allowedCidrs.length ? `SPA routing + IP allow list (${allowedCidrs.length})` : "SPA routing",
       runtime: cloudfront.FunctionRuntime.JS_2_0,
-      code: cloudfront.FunctionCode.fromInline(
-        "function handler(event){var r=event.request;if(r.uri.indexOf('.')===-1){r.uri='/index.html';}return r;}",
-      ),
+      code: cloudfront.FunctionCode.fromInline(viewerRequestCode(allowedCidrs, { spaRewrite: true })),
     });
+    const apiAllowList = allowedCidrs.length
+      ? new cloudfront.Function(this, "ApiAllowList", {
+          functionName: "trailview-api-allow-list",
+          comment: `IP allow list (${allowedCidrs.length})`,
+          runtime: cloudfront.FunctionRuntime.JS_2_0,
+          code: cloudfront.FunctionCode.fromInline(viewerRequestCode(allowedCidrs, { spaRewrite: false })),
+        })
+      : undefined;
 
     const distribution = new cloudfront.Distribution(this, "Distribution", {
       comment: "trailview",
@@ -286,6 +296,9 @@ export class TrailviewStack extends Stack {
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
           originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
           responseHeadersPolicy: headers,
+          functionAssociations: apiAllowList
+            ? [{ function: apiAllowList, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST }]
+            : undefined,
         },
       },
     });

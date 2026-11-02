@@ -79,6 +79,9 @@ Try the normalizer on a downloaded log file: `cd services && PYTHONPATH=src .ven
 
 ## Security notes
 
+- Optional IP allow list (`allowedCidrs`, IPv4/IPv6 CIDRs): a CloudFront Function returns 403 to all other viewers,
+  on both the UI and `/api/*`. It does not cover the Cognito login domain or the API Gateway endpoint itself, which
+  stay reachable but are protected by password and JWT respectively. Add an IP via config + redeploy (~1–2 minutes).
 - Every API route requires a Cognito JWT (HTTP API JWT authorizer); the API is reached same-origin through CloudFront.
 - Cognito has no self sign-up. Sign-in is federated to the Identity Center app and/or local users created by an
   admin (14+ character passwords, TOTP MFA required by default, SRP only, no self-service recovery).

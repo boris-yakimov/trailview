@@ -186,6 +186,31 @@ describe("TrailviewStack without Identity Center app yet", () => {
   });
 });
 
+describe("IP allow list", () => {
+  it("public when unset: no API function, web function has no check", () => {
+    const t = synth();
+    t.resourceCountIs("AWS::CloudFront::Function", 1);
+    const fn = Object.values(t.findResources("AWS::CloudFront::Function"))[0];
+    expect(fn.Properties.FunctionCode).not.toContain("statusCode: 403");
+  });
+
+  it("restricts both the web and API behaviors", () => {
+    const t = synth({ allowedCidrs: ["84.238.141.124/32", "2001:db8::/32"] });
+    const fns = Object.values(t.findResources("AWS::CloudFront::Function"));
+    expect(fns).toHaveLength(2);
+    for (const f of fns) expect(f.Properties.FunctionCode).toContain("statusCode: 403");
+    const dist = Object.values(t.findResources("AWS::CloudFront::Distribution"))[0].Properties.DistributionConfig;
+    expect(dist.DefaultCacheBehavior.FunctionAssociations).toHaveLength(1);
+    expect(dist.CacheBehaviors[0].FunctionAssociations).toHaveLength(1);
+    expect(dist.CacheBehaviors[0].FunctionAssociations[0].EventType).toBe("viewer-request");
+  });
+
+  it("rejects invalid or open-to-all entries", () => {
+    expect(() => validateConfig({ ...base, allowedCidrs: ["0.0.0.0/0"] })).toThrow(/allowedCidrs/);
+    expect(() => validateConfig({ ...base, allowedCidrs: ["1.2.3.4/40"] })).toThrow(/allowedCidrs/);
+  });
+});
+
 describe("local Cognito users", () => {
   const webConfig = (overrides: Partial<TrailviewConfig>) => {
     const config = validateConfig({ ...base, ...overrides });

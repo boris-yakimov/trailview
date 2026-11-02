@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { parseCidr } from "./ip-allowlist.js";
 
 /** Deployment configuration. See config/example.json. */
 export interface TrailviewConfig {
@@ -43,6 +44,11 @@ export interface TrailviewConfig {
   retentionDays?: number;
   /** Email for alarms and budget notifications. Optional. */
   alarmEmail?: string;
+  /**
+   * IPv4/IPv6 addresses or CIDRs allowed to reach the UI and API through CloudFront.
+   * Empty or unset = public. Enforced by a CloudFront Function (403 for other IPs).
+   */
+  allowedCidrs?: string[];
   /** Monthly budget in USD for the app=trailview tag. Default 25. */
   monthlyBudgetUsd?: number;
   /** Tags applied to every resource (must satisfy org tagging SCPs). */
@@ -76,6 +82,13 @@ export function validateConfig(c: TrailviewConfig): TrailviewConfig {
     errors.push("retentionDays must be 1..3650");
   if (c.localUsers?.mfa && !["required", "optional", "off"].includes(c.localUsers.mfa))
     errors.push("localUsers.mfa must be required, optional or off");
+  for (const cidr of c.allowedCidrs ?? []) {
+    try {
+      parseCidr(cidr);
+    } catch (e) {
+      errors.push(`allowedCidrs: ${(e as Error).message}`);
+    }
+  }
   if (!c.tags || Object.keys(c.tags).length === 0) errors.push("tags are required");
   if (errors.length) throw new Error(`Invalid trailview config:\n - ${errors.join("\n - ")}`);
   return c;
