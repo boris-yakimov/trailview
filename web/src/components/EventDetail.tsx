@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useApi } from "../api";
-import { CATEGORY_LABELS, accountLabel, summarize } from "../timeline";
+import { ACTION_LABELS, accountLabel, actionOf, summarize } from "../timeline";
 import type { Accounts, TrailEvent } from "../types";
 
 type Raw = { status: "loading" } | { status: "error"; message: string } | { status: "ok"; event: Record<string, unknown> };
@@ -45,7 +45,7 @@ export function EventDetail({ event, accounts, onClose }: { event: TrailEvent; a
 
   const facts: [string, string | undefined][] = [
     ["Time", event.eventTime],
-    ["Type", CATEGORY_LABELS[event.category]],
+    ["Type", `${ACTION_LABELS[actionOf(event)]}${event.errorCode ? " (failed)" : ""}`],
     ["Action", `${event.eventSource} : ${event.eventName}`],
     ["Account", accountLabel(event.accountId, accounts)],
     ["Target account", event.targetAccountId ? accountLabel(event.targetAccountId, accounts) : undefined],

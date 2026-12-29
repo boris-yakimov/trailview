@@ -16,6 +16,7 @@ export interface EventQuery {
   to?: string;
   account?: string;
   category?: string;
+  action?: string;
   readOnly?: boolean;
   q?: string;
   cursor?: string | null;
@@ -51,6 +52,7 @@ export function createApi(base: string, token: () => string, onUnauthorized: () 
         to: q.to,
         account: q.account,
         category: q.category,
+        action: q.action,
         readOnly: q.readOnly === false ? "false" : undefined,
         q: q.q,
         cursor: q.cursor ?? undefined,

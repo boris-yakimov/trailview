@@ -1,8 +1,8 @@
 import { type FormEvent, useState } from "react";
-import { CATEGORY_LABELS } from "../timeline";
-import type { Accounts, Category } from "../types";
+import { ACTION_LABELS } from "../timeline";
+import type { Accounts, Action } from "../types";
 
-const CATS = Object.keys(CATEGORY_LABELS) as Category[];
+const ACTIONS: Action[] = ["delete", "create", "change", "signin"];
 
 export function Filters({
   params,
@@ -14,13 +14,14 @@ export function Filters({
   onChange: (next: Record<string, string | undefined>) => void;
 }) {
   const [q, setQ] = useState(params.get("q") ?? "");
-  const cats = new Set((params.get("category") ?? "").split(",").filter(Boolean));
+  const browse = params.get("browse") === "1";
+  const actions = new Set((params.get("action") ?? "").split(",").filter(Boolean));
 
-  const toggleCat = (c: Category) => {
-    const next = new Set(cats);
-    if (next.has(c)) next.delete(c);
-    else next.add(c);
-    onChange({ category: [...next].join(",") || undefined });
+  const toggleAction = (a: Action) => {
+    const next = new Set(actions);
+    if (next.has(a)) next.delete(a);
+    else next.add(a);
+    onChange({ action: [...next].join(",") || undefined });
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -51,30 +52,32 @@ export function Filters({
         </select>
       </label>
       <fieldset>
-        <legend>Type</legend>
-        {CATS.map((c) => (
-          <label key={c} className="chip">
-            <input type="checkbox" checked={cats.has(c)} onChange={() => toggleCat(c)} />
-            {CATEGORY_LABELS[c]}
+        <legend>Only</legend>
+        {ACTIONS.map((a) => (
+          <label key={a} className={`chip act-${a}`}>
+            <input type="checkbox" checked={actions.has(a)} onChange={() => toggleAction(a)} />
+            {ACTION_LABELS[a]}
           </label>
         ))}
       </fieldset>
       <label className="chip">
         <input
           type="checkbox"
-          checked={params.get("readOnly") !== "false"}
-          onChange={(e) => onChange({ readOnly: e.target.checked ? undefined : "false" })}
+          checked={browse}
+          onChange={(e) => onChange({ browse: e.target.checked ? "1" : undefined, expand: undefined })}
         />
-        Include read-only calls
+        Show browsing (read-only calls)
       </label>
-      <label className="chip">
-        <input
-          type="checkbox"
-          checked={params.get("expand") === "1"}
-          onChange={(e) => onChange({ expand: e.target.checked ? "1" : undefined })}
-        />
-        Expand read-only runs
-      </label>
+      {browse && (
+        <label className="chip">
+          <input
+            type="checkbox"
+            checked={params.get("expand") === "1"}
+            onChange={(e) => onChange({ expand: e.target.checked ? "1" : undefined })}
+          />
+          Expand read-only runs
+        </label>
+      )}
       <label className="search">
         <span>Search</span>
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="action, resource, IP…" />

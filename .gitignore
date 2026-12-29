@@ -16,3 +16,4 @@ web/public/config.json
 samples/
 *.json.gz
 !services/tests/fixtures/*.json.gz
+*.egg-info/

@@ -4,7 +4,8 @@ Routes (all under /api, all require a valid token):
   GET /api/me
   GET /api/users
   GET /api/accounts
-  GET /api/users/{user}/events?from&to&account&category&readOnly&q&cursor&limit
+  GET /api/users/{user}/events?from&to&account&category&action&readOnly&q&cursor&limit
+      readOnly=false hides browsing (action "read"); each event carries an "action" field.
   GET /api/events/detail?rawKey&eventId
 """
 
@@ -38,6 +39,7 @@ EVENT_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 CURSOR_SK = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z#[A-Za-z0-9-]{8,64}$")
 USER = re.compile(r"^[^\x00-\x1f#]{1,256}$")
 CATEGORIES = {"signin", "write", "read", "data", "error"}
+ACTIONS = {"signin", "read", "create", "change", "delete"}
 HEADERS = {
     "content-type": "application/json",
     "cache-control": "no-store",
@@ -105,6 +107,46 @@ def _public(item: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in item.items() if k not in ("pk", "ttl")}
 
 
+# Action kinds for the audit view, by the leading verb of eventName (e.g. "Delete" in DeleteSubnet).
+# Calls CloudTrail marks as read-only, and lookups it marks as writes (ListOrganizationsFeatures,
+# TestState), are "read": browsing that the UI hides by default.
+READ_VERBS = {
+    "Get", "List", "Describe", "Lookup", "Search", "Test", "Check", "Validate", "Preview",
+    "Estimate", "Simulate", "Query", "Scan", "Select", "View", "Head", "Filter", "Poll", "Download",
+}
+DELETE_VERBS = {
+    "Delete", "Remove", "Terminate", "Detach", "Disassociate", "Revoke", "Deregister", "Disable",
+    "Destroy", "Purge", "Cancel", "Reject", "Unsubscribe", "Unassign", "Release", "Decline", "Leave",
+}
+CREATE_VERBS = {
+    "Create", "Add", "Run", "Launch", "Attach", "Associate", "Register", "Enable", "Import",
+    "Allocate", "Issue", "Copy", "Subscribe", "Authorize", "Assign", "Invite", "Provision",
+    "Request", "Grant", "Publish", "Upload", "Clone",
+}
+_VERB = re.compile(r"^(?:Batch)?([A-Z][a-z]+)")
+
+
+# Sign-in events that show who got into which account; other portal and sign-in calls are browsing.
+KEY_SIGNINS = {"ConsoleLogin", "Federate", "GetRoleCredentials", "Authenticate", "UserAuthentication", "CreateToken"}
+SIGNIN_SOURCES = {"signin.amazonaws.com", "sso.amazonaws.com", "portal.sso.amazonaws.com", "sso-oidc.amazonaws.com"}
+
+
+def action_of(item: dict[str, Any]) -> str:
+    """One of signin, read, create, change, delete."""
+    name = str(item.get("eventName") or "")
+    if item.get("eventSource") in SIGNIN_SOURCES or name == "AssumeRoleWithSAML":
+        return "signin" if name in KEY_SIGNINS else "read"
+    m = _VERB.match(name)
+    verb = m.group(1) if m else ""
+    if item.get("readOnly") is True or verb in READ_VERBS:
+        return "read"
+    if verb in DELETE_VERBS or "Deletion" in name:
+        return "delete"
+    if verb in CREATE_VERBS:
+        return "create"
+    return "change"
+
+
 def list_users(table: Any) -> list[dict[str, Any]]:
     users, kwargs = [], {"KeyConditionExpression": Key("pk").eq(keys.USERS_PK)}
     while True:
@@ -130,7 +172,10 @@ def _matches(item: dict[str, Any], f: dict[str, Any]) -> bool:
         return False
     if f["categories"] and item.get("category") not in f["categories"]:
         return False
-    if not f["read_only"] and item.get("category") == "read":
+    action = action_of(item)
+    if not f["read_only"] and action == "read":
+        return False
+    if f["actions"] and action not in f["actions"]:
         return False
     if f["q"]:
         hay = " ".join(
@@ -157,7 +202,11 @@ def user_events(table: Any, user: str, params: dict[str, str]) -> dict[str, Any]
     cats = {c for c in (params.get("category") or "").split(",") if c}
     if cats - CATEGORIES:
         raise HttpError(400, "invalid category")
+    actions = {a for a in (params.get("action") or "").split(",") if a}
+    if actions - ACTIONS:
+        raise HttpError(400, "invalid action")
     f = {
+        "actions": actions,
         "accounts": {a for a in (params.get("account") or "").split(",") if a},
         "categories": cats,
         "read_only": params.get("readOnly", "true").lower() != "false",
@@ -178,7 +227,7 @@ def user_events(table: Any, user: str, params: dict[str, str]) -> dict[str, Any]
             scanned += 1
             last_sk = it["sk"]
             if _matches(it, f):
-                out.append(_public(it))
+                out.append({**_public(it), "action": action_of(it)})
                 if len(out) >= limit:
                     break
         else:

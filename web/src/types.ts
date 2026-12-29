@@ -1,4 +1,6 @@
 export type Category = "signin" | "write" | "read" | "data" | "error";
+/** Audit classification from the API: read = browsing, hidden by default. */
+export type Action = "signin" | "read" | "create" | "change" | "delete";
 
 export interface TrailEvent {
   sk: string;
@@ -17,6 +19,7 @@ export interface TrailEvent {
   eventType?: string;
   readOnly: boolean;
   category: Category;
+  action?: Action;
   console?: boolean;
   resources?: string[];
   sourceIp?: string;

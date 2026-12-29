@@ -88,6 +88,8 @@ def test_pagination(loaded):
     [
         ({"category": "write"}, {"RebootDBInstance", "PutSecretValue", "PutRolePolicy"}),
         ({"category": "error"}, {"DeleteBucket"}),
+        ({"action": "delete"}, {"DeleteBucket"}),
+        ({"action": "change", "readOnly": "false"}, {"RebootDBInstance", "PutSecretValue", "PutRolePolicy"}),
         ({"q": "orders-db"}, {"RebootDBInstance"}),
         ({"q": "SECRETSMANAGER"}, {"PutSecretValue"}),
         ({"from": "2026-11-02T09:06", "to": "2026-11-02T09:07:59Z"}, {"PutSecretValue", "GetObject"}),
@@ -102,6 +104,41 @@ def test_read_only_excluded(loaded):
     _, body = call("GET /api/users/{user}/events", {"user": fx.USERNAME}, {"readOnly": "false"})
     names = {e["eventName"] for e in body["events"]}
     assert "DescribeInstances" not in names and "RebootDBInstance" in names
+    assert "GetObject" not in names  # read-only data access counts as browsing
+    assert all(e["action"] != "read" for e in body["events"])
+
+
+@pytest.mark.parametrize(
+    ("item", "expected"),
+    [
+        ({"eventName": "DeleteSubnet", "readOnly": False, "category": "write"}, "delete"),
+        ({"eventName": "BatchDeleteImage", "readOnly": False, "category": "write"}, "delete"),
+        ({"eventName": "ScheduleKeyDeletion", "readOnly": False, "category": "write"}, "delete"),
+        ({"eventName": "DisassociateRouteTable", "readOnly": False, "category": "write"}, "delete"),
+        ({"eventName": "DisableTransitGatewayRouteTablePropagation", "readOnly": False, "category": "write"}, "delete"),
+        ({"eventName": "CreateRole", "readOnly": False, "category": "write"}, "create"),
+        ({"eventName": "AttachRolePolicy", "readOnly": False, "category": "write"}, "create"),
+        ({"eventName": "RunInstances", "readOnly": False, "category": "write"}, "create"),
+        ({"eventName": "PutRolePolicy", "readOnly": False, "category": "write"}, "change"),
+        ({"eventName": "ModifySubnetAttribute", "readOnly": False, "category": "write"}, "change"),
+        ({"eventName": "RebootDBInstance", "readOnly": False, "category": "write"}, "change"),
+        ({"eventName": "UpdateFunctionCode20150331v2", "readOnly": False, "category": "write"}, "change"),
+        ({"eventName": "DeleteSubnet", "readOnly": False, "category": "error"}, "delete"),
+        ({"eventName": "ListOrganizationsFeatures", "readOnly": False, "category": "write"}, "read"),
+        ({"eventName": "TestState", "readOnly": False, "category": "write"}, "read"),
+        ({"eventName": "DescribeInstances", "readOnly": True, "category": "read"}, "read"),
+        ({"eventName": "DescribeRouteTables", "readOnly": True, "category": "error"}, "read"),
+        ({"eventName": "GetRoleCredentials", "eventSource": "sso.amazonaws.com", "readOnly": True}, "signin"),
+        ({"eventName": "ListAccountAssignments", "eventSource": "sso.amazonaws.com", "readOnly": True}, "read"),
+        ({"eventName": "CredentialChallenge", "eventSource": "signin.amazonaws.com", "readOnly": False}, "read"),
+        ({"eventName": "AssumeRoleWithSAML", "eventSource": "sts.amazonaws.com", "readOnly": True}, "read"),
+        ({"eventName": "ConsoleLogin", "eventSource": "signin.amazonaws.com", "readOnly": False}, "signin"),
+        ({"eventName": "ConsoleLogin", "eventSource": "signin.amazonaws.com", "category": "error"}, "signin"),
+        ({"eventName": "CreateToken", "eventSource": "sso.amazonaws.com", "readOnly": False}, "signin"),
+    ],
+)
+def test_action_of(item, expected):
+    assert api.action_of(item) == expected
 
 
 def test_account_filter(loaded):
@@ -113,7 +150,14 @@ def test_account_filter(loaded):
 
 @pytest.mark.parametrize(
     "qs",
-    [{"from": "yesterday"}, {"limit": "x"}, {"category": "bogus"}, {"cursor": "!!!"}, {"cursor": "eyJzayI6IngifQ"}],
+    [
+        {"from": "yesterday"},
+        {"limit": "x"},
+        {"category": "bogus"},
+        {"action": "bogus"},
+        {"cursor": "!!!"},
+        {"cursor": "eyJzayI6IngifQ"},
+    ],
 )
 def test_bad_params(loaded, qs):
     assert call("GET /api/users/{user}/events", {"user": fx.USERNAME}, qs)[0] == 400

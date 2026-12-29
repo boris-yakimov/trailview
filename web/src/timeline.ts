@@ -1,10 +1,10 @@
 /** Pure functions that shape a flat, newest-first event list into the timeline view. */
-import type { Accounts, TrailEvent } from "./types";
+import type { Accounts, Action, TrailEvent } from "./types";
 
 export const READ_COLLAPSE_MIN = 3;
 
 export type Row =
-  | { kind: "event"; id: string; event: TrailEvent }
+  | { kind: "event"; id: string; event: TrailEvent; times?: number }
   | { kind: "reads"; id: string; events: TrailEvent[] };
 
 export interface SessionBlock {
@@ -16,6 +16,8 @@ export interface SessionBlock {
   startedAt?: string;
   rows: Row[];
   count: number;
+  /** TL;DR counts per action, plus failed calls. */
+  summary: Partial<Record<Action, number>> & { failed?: number };
 }
 
 export interface DayBlock {
@@ -36,6 +38,39 @@ export function sessionOf(e: TrailEvent): { key: string; portal: boolean; starte
   return { key: `portal:${e.recipientAccountId ?? e.accountId ?? ""}`, portal: true };
 }
 
+/** Audit action of an event; older API responses without `action` fall back to readOnly. */
+export function actionOf(e: TrailEvent): Action {
+  if (e.action) return e.action;
+  if (e.category === "signin") return "signin";
+  return e.readOnly ? "read" : "change";
+}
+
+/** Same sign-in step repeated back to back (e.g. CLI credential refreshes). */
+function sameSignin(a: TrailEvent, b: TrailEvent): boolean {
+  return (
+    actionOf(a) === "signin" &&
+    actionOf(b) === "signin" &&
+    a.eventSource === b.eventSource &&
+    a.eventName === b.eventName &&
+    a.targetAccountId === b.targetAccountId &&
+    a.permissionSet === b.permissionSet &&
+    !a.errorCode &&
+    !b.errorCode
+  );
+}
+
+/** Merge back-to-back repeats of the same sign-in step into one row with a count. */
+export function mergeRepeats(rows: Row[]): Row[] {
+  const out: Row[] = [];
+  for (const r of rows) {
+    const prev = out[out.length - 1];
+    if (r.kind === "event" && prev?.kind === "event" && sameSignin(prev.event, r.event)) {
+      prev.times = (prev.times ?? 1) + 1;
+    } else out.push(r.kind === "event" ? { ...r } : r);
+  }
+  return out;
+}
+
 /** Collapse runs of consecutive read-only calls into a single expandable row. */
 export function collapseReads(events: TrailEvent[], min = READ_COLLAPSE_MIN): Row[] {
   const rows: Row[] = [];
@@ -46,7 +81,7 @@ export function collapseReads(events: TrailEvent[], min = READ_COLLAPSE_MIN): Ro
     run = [];
   };
   for (const e of events) {
-    if (e.category === "read") run.push(e);
+    if (actionOf(e) === "read") run.push(e);
     else {
       flush();
       rows.push({ kind: "event", id: e.eventId, event: e });
@@ -78,17 +113,23 @@ export function buildTimeline(events: TrailEvent[], collapse = true): DayBlock[]
         startedAt: s.startedAt,
         rows: [],
         count: 0,
+        summary: {},
         _events: [],
       };
       block.sessions.push(session);
     }
     session._events!.push(e);
     session.count++;
+    const a = actionOf(e);
+    session.summary[a] = (session.summary[a] ?? 0) + 1;
+    if (e.errorCode) session.summary.failed = (session.summary.failed ?? 0) + 1;
   }
   for (const d of days) {
     for (const s of d.sessions as (SessionBlock & { _events?: TrailEvent[] })[]) {
       const evs = s._events ?? [];
-      s.rows = collapse ? collapseReads(evs) : evs.map((event) => ({ kind: "event", id: event.eventId, event }));
+      s.rows = mergeRepeats(
+        collapse ? collapseReads(evs) : evs.map((event) => ({ kind: "event", id: event.eventId, event })),
+      );
       delete s._events;
     }
   }
@@ -128,6 +169,42 @@ export function summarize(e: TrailEvent, accounts: Accounts): string {
 
 export function timeOf(iso: string): string {
   return iso.slice(11, 19);
+}
+
+export const ACTION_LABELS: Record<Action, string> = {
+  signin: "Sign-in",
+  create: "Create",
+  change: "Change",
+  delete: "Delete",
+  read: "Read",
+};
+
+export const ACTION_ICONS: Record<Action, string> = {
+  signin: "→",
+  create: "+",
+  change: "✎",
+  delete: "✕",
+  read: "◦",
+};
+
+/** Actions in TL;DR order; "read" only appears when browsing is shown. */
+export const ACTION_ORDER: Action[] = ["delete", "create", "change", "signin", "read"];
+
+const SUMMARY_WORDS: Record<Action, string> = {
+  delete: "deleted",
+  create: "created",
+  change: "changed",
+  signin: "sign-in",
+  read: "read",
+};
+
+/** e.g. "3 deleted · 2 created · 1 changed · 1 failed"; empty when nothing but browsing. */
+export function sessionTldr(s: SessionBlock): string {
+  const parts = ACTION_ORDER.filter((a) => a !== "signin" && a !== "read" && s.summary[a]).map(
+    (a) => `${s.summary[a]} ${SUMMARY_WORDS[a]}`,
+  );
+  if (s.summary.failed) parts.push(`${s.summary.failed} failed`);
+  return parts.join(" · ");
 }
 
 export const CATEGORY_LABELS: Record<TrailEvent["category"], string> = {
