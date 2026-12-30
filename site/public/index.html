@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>trailview: per-user AWS activity timeline</title>
-  <meta name="description" content="trailview turns the organization CloudTrail trail into a per-user activity timeline for IAM Identity Center users. Free and open source (GPL-3.0); you pay only for the AWS resources it deploys.">
+  <meta name="description" content="trailview turns your CloudTrail logs into a per-user activity timeline, for a single AWS account or a whole organization. Free and open source (GPL-3.0); you pay only for the AWS resources it deploys.">
   <link rel="canonical" href="https://trailview.boris.contact/">
   <meta property="og:title" content="trailview">
-  <meta property="og:description" content="Per-user activity timeline for AWS Organizations users managed via IAM Identity Center. Free and open source.">
+  <meta property="og:description" content="Per-user activity timeline from your CloudTrail logs. Deploys into your own AWS account. Free and open source.">
   <meta property="og:url" content="https://trailview.boris.contact/">
   <meta property="og:type" content="website">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -19,9 +19,9 @@
       <p class="brand"><img src="/favicon.svg" alt="" width="28" height="28"> trailview</p>
       <h1>Who did what, in which account, as whom.</h1>
       <p class="lead">
-        trailview builds a per-user activity timeline for AWS Organizations users managed through IAM Identity Center.
-        It reads the organization CloudTrail trail and shows sign-ins, the accounts and permission sets used,
-        every API call and S3 object access, grouped by day and session.
+        trailview turns your CloudTrail logs into a per-user activity timeline. It shows sign-ins, the accounts and
+        roles each person used, every API call and S3 object access, grouped by day and session. It works with a
+        single AWS account or a whole organization, for IAM Identity Center users, IAM users and the root user.
       </p>
       <p class="lead">
         trailview is free, open source software under the GPL-3.0 license, built and maintained by
@@ -30,13 +30,14 @@
       </p>
       <ul class="facts">
         <li>Free and open source (GPL-3.0)</li>
+        <li>Deploys into your own AWS account</li>
         <li>Serverless, pay-per-use</li>
-        <li>Runs in the Log Archive account</li>
-        <li>5–15 min ingestion delay</li>
-        <li>90-day retention</li>
+        <li>Setup in ~15 minutes</li>
+        <li>Retention you choose (default 90 days)</li>
       </ul>
       <p class="cta">
-        <a class="button" href="#demo">See it in action</a>
+        <a class="button" href="#install">Install</a>
+        <a class="button ghost" href="#demo">See it in action</a>
         <a class="button ghost" href="https://github.com/boris-yakimov/trailview"><svg aria-hidden="true" viewBox="0 0 16 16" width="18" height="18"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg> Source on GitHub</a>
       </p>
     </div>
@@ -44,6 +45,7 @@
 
   <nav class="toc wrap" aria-label="Contents">
     <a href="#demo">Demo</a>
+    <a href="#install">Install</a>
     <a href="#architecture">Architecture</a>
     <a href="#ingestion">Ingestion</a>
     <a href="#storage">Storage</a>
@@ -75,26 +77,68 @@
       </figure>
     </section>
 
+    <section id="install">
+      <h2>Install</h2>
+      <p>
+        You need one thing: a CloudTrail <strong>trail</strong> that writes to an S3 bucket. It can be a trail in a single
+        account or an organization trail. Install trailview in the account and region of that bucket.
+      </p>
+      <ol class="steps">
+        <li>
+          <h3>Find your trail's bucket</h3>
+          <pre><code>aws cloudtrail describe-trails \
+  --query 'trailList[].[Name,S3BucketName,HomeRegion]' --output table</code></pre>
+          <p class="note">No trail yet? In the CloudTrail console choose <em>Create trail</em>; the defaults are fine.</p>
+        </li>
+        <li>
+          <h3>Deploy the CloudFormation template</h3>
+          <p>
+            Download <a href="https://github.com/boris-yakimov/trailview/releases/latest/download/trailview.template.json">trailview.template.json</a>. In the AWS console, in the bucket's region, open
+            <em>CloudFormation → Create stack → Upload a template file</em>, enter the bucket name and your email, and create
+            the stack. Or use the CLI:
+          </p>
+          <pre><code>curl -LO https://github.com/boris-yakimov/trailview/releases/latest/download/trailview.template.json
+aws cloudformation deploy --stack-name TrailviewStack \
+  --template-file trailview.template.json \
+  --capabilities CAPABILITY_NAMED_IAM --region &lt;bucket-region&gt; \
+  --parameter-overrides LogBucketName=&lt;bucket&gt; AdminEmail=&lt;you@example.com&gt;</code></pre>
+        </li>
+        <li>
+          <h3>Sign in</h3>
+          <p>
+            After about 10 minutes you get an email with the trailview URL and a temporary password. Choose a new password,
+            set up an authenticator app, and your activity starts appearing 5–15 minutes after it happens.
+          </p>
+        </li>
+      </ol>
+      <p class="note">
+        Prefer the AWS CDK, or need Identity Center sign-in, account names or an IP allow list? See the
+        <a href="https://github.com/boris-yakimov/trailview#install">installation guide</a>. Organization trails encrypted with a KMS key in another account need
+        one key policy change, described there too.
+      </p>
+    </section>
+
     <section id="architecture">
       <h2>Architecture</h2>
       <p>
-        The app is one CDK stack, <code>TrailviewStack</code>, deployed into the Log Archive account in the log bucket's region.
-        The organization trail and Identity Center stay where they are. An optional read-only lookup role in the management
-        (or delegated admin) account supplies account and user names.
+        trailview is one stack, <code>TrailviewStack</code>, deployed into the account and region of your CloudTrail bucket:
+        a standalone account, or the log archive account of an organization. Your trail and Identity Center stay as they are.
+        For organizations, an optional read-only lookup role in the management (or delegated admin) account supplies
+        account and user names.
       </p>
       <figure class="diagram">
         <a href="/architecture.svg" title="Open the diagram full size">
           <img src="/architecture.svg" width="1000" height="650"
-               alt="Architecture diagram. The organization trail writes log files to the Log Archive bucket; an EventBridge rule queues each new file in SQS; the ingest Lambda writes normalized events to DynamoDB, optionally assuming a lookup role for names. Admins sign in through Cognito federated to Identity Center, load the SPA from CloudFront, and call an HTTP API with a JWT authorizer whose Lambda reads DynamoDB and the raw log files.">
+               alt="Architecture diagram. The CloudTrail trail writes log files to the log bucket; an EventBridge rule queues each new file in SQS; the ingest Lambda writes normalized events to DynamoDB, optionally assuming a lookup role for names. Admins sign in through Cognito federated to Identity Center, load the SPA from CloudFront, and call an HTTP API with a JWT authorizer whose Lambda reads DynamoDB and the raw log files.">
         </a>
         <figcaption>Data flows left to right through ingestion and bottom to top through serving. Click to open full size.</figcaption>
       </figure>
 
       <ol class="flow">
-        <li>CloudTrail delivers a gzipped log file to the Log Archive bucket.</li>
+        <li>CloudTrail delivers a gzipped log file to the log bucket.</li>
         <li>S3 emits an <em>Object Created</em> event to EventBridge; a rule matching <code>*/CloudTrail/*.json.gz</code> under the trail prefix sends it to SQS.</li>
-        <li>The ingest Lambda reads the file, keeps only events from Identity Center users, normalizes and enriches them, and batch-writes them to DynamoDB.</li>
-        <li>An admin opens the UI on CloudFront, signs in through Cognito and Identity Center, and browses the timeline through the <code>/api/*</code> routes.</li>
+        <li>The ingest Lambda reads the file, keeps only events by people (Identity Center users, IAM users, the root user), normalizes and enriches them, and batch-writes them to DynamoDB.</li>
+        <li>An admin opens the UI on CloudFront, signs in through Cognito (a local user, or Identity Center), and browses the timeline through the <code>/api/*</code> routes.</li>
       </ol>
     </section>
 
@@ -104,10 +148,10 @@
         <article>
           <h3>Source</h3>
           <p>
-            The existing organization trail, delivering to an SSE-KMS bucket. CloudTrail Lake is not used and there is no backfill:
-            data is collected from deployment onward. Management events are already logged. S3 object data events are added
-            only for <code>AWSReservedSSO_*</code> sessions using an advanced event selector on <code>userIdentity.arn</code>,
-            so workload S3 traffic never reaches the log or the bill.
+            Your existing trail, single-account or organization, with or without KMS encryption. CloudTrail Lake is not used
+            and there is no backfill: data is collected from installation onward. Management events are already logged.
+            Optionally, S3 object data events are added only for <code>AWSReservedSSO_*</code> sessions using an advanced event
+            selector on <code>userIdentity.arn</code>, so workload S3 traffic never reaches the log or the bill.
           </p>
         </article>
         <article>
@@ -120,8 +164,8 @@
         <article>
           <h3>Normalizer</h3>
           <p>
-            Python 3.12 on ARM. Detects <code>AWSReservedSSO_</code> role sessions and Identity Center sign-in and portal events,
-            extracts the username, permission set and session, assigns a category, summarizes resources and truncates request
+            Python 3.12 on ARM. Detects <code>AWSReservedSSO_</code> role sessions, Identity Center sign-in and portal events,
+            IAM users and the root user, extracts the username, permission set and session, assigns a category, summarizes resources and truncates request
             parameters to 2 KB. Writes are idempotent, so SQS redelivery is harmless. Partial batch failures retry only the failed files.
           </p>
         </article>
@@ -182,8 +226,8 @@
     <section id="auth">
       <h2>Authentication and security</h2>
       <ul class="checks">
-        <li>Cognito user pool with no self sign-up. Sign-in is federated over SAML to a customer-managed Identity Center application assigned only to the admin group. The API can additionally check the <code>groups</code> claim.</li>
-        <li>Optional temporary local users created by an admin: 14+ character passwords, TOTP MFA required, SRP only, no self-service recovery.</li>
+        <li>Cognito user pool with no self sign-up. The first admin is created at install time and invited by email. Sign-in can also be federated over SAML to a customer-managed Identity Center application assigned only to the admin group. The API can additionally check the <code>groups</code> claim.</li>
+        <li>Local users are created by an admin: 14+ character passwords, TOTP MFA required, SRP only, no self-service recovery.</li>
         <li>The SPA uses the authorization code flow with PKCE. Tokens last one hour.</li>
         <li>CloudFront serves the SPA from a private bucket via Origin Access Control, enforces HTTPS and sends CSP, HSTS, frame and referrer headers.</li>
         <li>An optional CloudFront Function IP allow list returns 403 to other viewers on both the UI and the API.</li>

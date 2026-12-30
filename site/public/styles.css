@@ -106,3 +106,13 @@ td code { white-space: nowrap; overflow-wrap: normal; }
 .hero a { color: #fdba74; }
 .hero a.button { color: #fff; }
 .hero a.button.ghost { color: #f8fafc; }
+
+/* install steps */
+.steps { list-style: none; counter-reset: step; padding: 0; margin: 20px 0; display: grid; gap: 16px; }
+.steps > li { counter-increment: step; position: relative; padding: 16px 18px 6px 60px; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
+.steps > li::before {
+  content: counter(step); position: absolute; left: 16px; top: 14px; width: 30px; height: 30px; border-radius: 50%;
+  background: var(--accent); color: #fff; font-weight: 700; display: grid; place-items: center;
+}
+pre { background: #0f172a; color: #e2e8f0; border-radius: 8px; padding: 12px 14px; overflow-x: auto; margin: 0 0 12px; }
+pre code { background: none; border: 0; padding: 0; color: inherit; font-size: 0.86rem; white-space: pre; overflow-wrap: normal; }
