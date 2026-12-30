@@ -85,3 +85,20 @@ th { background: var(--soft); font-weight: 600; }
 
 footer { padding-top: 32px; padding-bottom: 40px; margin-top: 32px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.9rem; }
 td code { white-space: nowrap; overflow-wrap: normal; }
+
+/* calls to action */
+.cta { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 0; }
+.button {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 18px; border-radius: 8px; font-weight: 600; text-decoration: none;
+  background: var(--accent); color: #fff; border: 1px solid var(--accent);
+}
+.button:hover, .button:focus-visible { filter: brightness(1.08); }
+
+/* demo recording */
+.demo { margin: 24px 0; }
+.demo video {
+  display: block; width: 100%; height: auto; background: #fff;
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
+}
+.demo figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 8px; text-align: center; }

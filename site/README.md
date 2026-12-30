@@ -8,6 +8,8 @@ and nothing in `infra/`, `services/` or `web/` references it.
 |---|---|
 | `public/index.html` | The page |
 | `public/architecture.svg` | Architecture diagram (hand-written SVG, edit directly) |
+| `public/demo.webm`, `public/demo.mp4`, `public/demo.gif`, `public/demo-poster.webp` | UI walkthrough recording (generated, see below) |
+| `demo/` | Harness that records the walkthrough: the real SPA from `web/src` with stubbed sign-in and fictional data |
 | `public/styles.css`, `public/favicon.svg`, `public/404.html` | Styling, icon, not-found page |
 | `public/_headers` | Cloudflare Pages response headers (CSP, HSTS, noindex on `*.pages.dev`) |
 | `wrangler.toml` | Pages project name and output directory |
@@ -21,6 +23,26 @@ cd site && npx wrangler pages dev
 ```
 
 Re-render the diagram to PNG for a quick look: `rsvg-convert -w 1500 public/architecture.svg -o /tmp/arch.png`.
+
+## Re-record the demo
+
+The recording uses the real UI code from `web/src`, so re-record it after UI changes. Sign-in is stubbed and the
+API is an in-memory mock serving `demo/data.ts` (fictional users, accounts and events). Needs Playwright with
+Chromium and ffmpeg. Run from the repository root:
+
+```sh
+node_modules/.bin/vite --config site/demo/vite.config.mts          # terminal 1, serves on :5199
+npm i --prefix /tmp/pw playwright && npx --prefix /tmp/pw playwright install chromium
+NODE_PATH=/tmp/pw/node_modules node site/demo/capture.cjs           # writes site/demo/out/walkthrough.webm
+
+cd site/demo/out
+ffmpeg -y -i walkthrough.webm -c:v libvpx-vp9 -crf 40 -b:v 0 -row-mt 1 -an ../../public/demo.webm
+ffmpeg -y -i walkthrough.webm -c:v libx264 -preset slow -crf 26 -pix_fmt yuv420p -movflags +faststart -an ../../public/demo.mp4
+ffmpeg -y -ss 1 -i walkthrough.webm -frames:v 1 -update 1 -c:v libwebp -quality 80 ../../public/demo-poster.webp
+ffmpeg -y -i walkthrough.webm -vf "fps=10,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle" ../../public/demo.gif
+```
+
+The script steps live in `demo/capture.cjs`; it draws its own cursor because headless recordings have none.
 
 ## Deploy to Cloudflare Pages
 
