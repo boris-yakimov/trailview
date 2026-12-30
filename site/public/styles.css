@@ -94,6 +94,7 @@ td code { white-space: nowrap; overflow-wrap: normal; }
   background: var(--accent); color: #fff; border: 1px solid var(--accent);
 }
 .button:hover, .button:focus-visible { filter: brightness(1.08); }
+.button.ghost { background: transparent; color: #f8fafc; border-color: rgba(248, 250, 252, 0.45); }
 
 /* demo recording */
 .demo { margin: 24px 0; }
