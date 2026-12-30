@@ -103,3 +103,6 @@ td code { white-space: nowrap; overflow-wrap: normal; }
   border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
 }
 .demo figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 8px; text-align: center; }
+.hero a { color: #fdba74; }
+.hero a.button { color: #fff; }
+.hero a.button.ghost { color: #f8fafc; }

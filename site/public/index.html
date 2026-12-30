@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>trailview: per-user AWS activity timeline</title>
-  <meta name="description" content="trailview turns the organization CloudTrail trail into a per-user activity timeline for IAM Identity Center users. Serverless, pay-per-use, deployed into the Log Archive account.">
+  <meta name="description" content="trailview turns the organization CloudTrail trail into a per-user activity timeline for IAM Identity Center users. Free and open source (GPL-3.0); you pay only for the AWS resources it deploys.">
   <link rel="canonical" href="https://trailview.boris.contact/">
   <meta property="og:title" content="trailview">
-  <meta property="og:description" content="Per-user activity timeline for AWS Organizations users managed via IAM Identity Center.">
+  <meta property="og:description" content="Per-user activity timeline for AWS Organizations users managed via IAM Identity Center. Free and open source.">
   <meta property="og:url" content="https://trailview.boris.contact/">
   <meta property="og:type" content="website">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -23,7 +23,13 @@
         It reads the organization CloudTrail trail and shows sign-ins, the accounts and permission sets used,
         every API call and S3 object access, grouped by day and session.
       </p>
+      <p class="lead">
+        trailview is free, open source software under the GPL-3.0 license, built and maintained by
+        <a href="https://boris.contact/">Boris Yakimov</a>. There is nothing to buy or subscribe to:
+        you deploy it into your own AWS account and pay only AWS for the resources it uses.
+      </p>
       <ul class="facts">
+        <li>Free and open source (GPL-3.0)</li>
         <li>Serverless, pay-per-use</li>
         <li>Runs in the Log Archive account</li>
         <li>5–15 min ingestion delay</li>
@@ -45,6 +51,7 @@
     <a href="#auth">Authentication</a>
     <a href="#ops">Operations</a>
     <a href="#cost">Cost</a>
+    <a href="#oss">Open source</a>
     <a href="#code">Code layout</a>
   </nav>
 
@@ -197,7 +204,9 @@
     <section id="cost">
       <h2>Cost</h2>
       <p>
-        Cost scales with users (stored events) and accounts (log files read). Estimates at us-east-1 list prices:
+        trailview itself costs nothing: no license fee, subscription or usage charge. The only cost is the AWS bill
+        for the serverless resources it deploys into your account. That bill scales with users (stored events) and
+        accounts (log files read). Estimates at us-east-1 list prices:
         about <strong>$0.45 per active user</strong> and <strong>$0.22 per account</strong> per month, plus $1–5 fixed.
       </p>
       <div class="table">
@@ -214,9 +223,22 @@
       <p class="note">DynamoDB storage is the largest user-driven line. Filtering S3 data events to Identity Center sessions is what keeps the CloudTrail bill small.</p>
     </section>
 
+    <section id="oss">
+      <h2>Open source</h2>
+      <p>
+        trailview is developed in the open by <a href="https://boris.contact/">Boris Yakimov</a> and released under the
+        <a href="https://github.com/boris-yakimov/trailview/blob/main/LICENSE">GNU General Public License v3.0 or later</a>. You can use, study, modify and
+        redistribute it at no cost. If you distribute a modified version, the GPL requires you to share its source under
+        the same license.
+      </p>
+      <p>
+        Source, issues and contributions: <a href="https://github.com/boris-yakimov/trailview">github.com/boris-yakimov/trailview</a>.
+        It is provided as is, without warranty; review it and its IAM permissions before deploying.
+      </p>
+    </section>
+
     <section id="code">
       <h2>Code layout</h2>
-      <p>The source is on GitHub: <a href="https://github.com/boris-yakimov/trailview">github.com/boris-yakimov/trailview</a>.</p>
       <div class="table">
         <table>
           <thead><tr><th>Path</th><th>Contents</th></tr></thead>
@@ -232,7 +254,7 @@
   </main>
 
   <footer class="wrap">
-    <p>trailview · <a href="https://github.com/boris-yakimov/trailview">GitHub</a> · <a href="https://boris.contact/">boris.contact</a></p>
+    <p>© 2026 <a href="https://boris.contact/">Boris Yakimov</a> · trailview is free software under the <a href="https://github.com/boris-yakimov/trailview/blob/main/LICENSE">GPL-3.0-or-later</a> license · <a href="https://github.com/boris-yakimov/trailview">GitHub</a></p>
   </footer>
 </body>
 </html>
