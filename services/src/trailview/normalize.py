@@ -1,9 +1,12 @@
 """Normalize CloudTrail log files into compact per-user timeline records.
 
-Only activity performed by IAM Identity Center users is kept:
-  * calls made with ``AWSReservedSSO_<PermissionSet>_<hash>`` role sessions,
-  * Identity Center portal / sign-in events (``userIdentity.type == IdentityCenterUser``),
-  * ``AssumeRoleWithSAML`` exchanges into ``AWSReservedSSO_`` roles (``SAMLUser``).
+Only activity performed by people is kept:
+  * IAM Identity Center users:
+    * calls made with ``AWSReservedSSO_<PermissionSet>_<hash>`` role sessions,
+    * Identity Center portal / sign-in events (``userIdentity.type == IdentityCenterUser``),
+    * ``AssumeRoleWithSAML`` exchanges into ``AWSReservedSSO_`` roles (``SAMLUser``),
+  * IAM users (``iam:<account>:<name>``) and the root user (``root:<account>``), unless
+    ``include_iam`` is off. Roles assumed by services and workloads are ignored.
 
 Usage as a CLI (prints a text timeline):
     python -m trailview.normalize file.json.gz [file2.json.gz ...]
@@ -68,6 +71,10 @@ RESOURCE_PARAM_KEYS = (
 )
 
 
+IAM_USER_LABEL = "IAM user"
+ROOT_LABEL = "root user"
+
+
 @dataclass(frozen=True)
 class Actor:
     user_id: str | None
@@ -75,6 +82,7 @@ class Actor:
     account_id: str | None
     permission_set: str | None
     session_key: str | None
+    kind: str = "idc"  # idc | iam | root
 
 
 def is_log_key(key: str) -> bool:
@@ -88,11 +96,37 @@ def _truncate(text: str | None, limit: int = MAX_TEXT) -> str | None:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def identify_actor(record: dict[str, Any]) -> Actor | None:
-    """Return the Identity Center user behind a record, or None if it is not IdC activity."""
+def _iam_actor(ui: dict[str, Any], record: dict[str, Any]) -> Actor | None:
+    acct = ui.get("accountId") or record.get("recipientAccountId")
+    if not acct:
+        return None
+    created = ((ui.get("sessionContext") or {}).get("attributes") or {}).get("creationDate")
+    if ui.get("type") == "Root":
+        kind, label, username = "root", ROOT_LABEL, f"root:{acct}"
+    else:
+        name = ui.get("userName") or (ui.get("arn") or "").rpartition("/")[2]
+        if not name:
+            return None
+        kind, label, username = "iam", IAM_USER_LABEL, f"iam:{acct}:{name}"
+    return Actor(
+        user_id=None,
+        username=username,
+        account_id=acct,
+        permission_set=label,
+        session_key=f"{acct}:{label}:{created}" if created else f"{acct}:{label}",
+        kind=kind,
+    )
+
+
+def identify_actor(record: dict[str, Any], include_iam: bool = True) -> Actor | None:
+    """Return the person behind a record, or None if it is not human activity we track."""
     ui = record.get("userIdentity") or {}
     utype = ui.get("type")
     on_behalf = (ui.get("onBehalfOf") or {}).get("userId")
+
+    if utype in ("IAMUser", "Root"):
+        # AWS services acting on a user's behalf (invokedBy) are kept: the user caused them.
+        return _iam_actor(ui, record) if include_iam else None
 
     if utype == "AssumedRole":
         m = SSO_ROLE_ARN.match(ui.get("arn") or "")
@@ -195,8 +229,9 @@ def normalize_record(
     raw_key: str | None = None,
     params_limit: int = DEFAULT_PARAMS_LIMIT,
     retention_days: int = RETENTION_DAYS,
+    include_iam: bool = True,
 ) -> dict[str, Any] | None:
-    actor = identify_actor(record)
+    actor = identify_actor(record, include_iam)
     if actor is None or not record.get("eventTime") or not record.get("eventID"):
         return None
     if not (actor.user_id or actor.username):
@@ -210,6 +245,7 @@ def normalize_record(
         "eventTime": record["eventTime"],
         "userId": actor.user_id,
         "username": actor.username,
+        "actorType": actor.kind if actor.kind != "idc" else None,
         "accountId": actor.account_id,
         "recipientAccountId": recipient if recipient and recipient != actor.account_id else None,
         "permissionSet": actor.permission_set or svc.get("role_name"),
@@ -247,9 +283,10 @@ def normalize_log(
     raw_key: str | None = None,
     params_limit: int = DEFAULT_PARAMS_LIMIT,
     retention_days: int = RETENTION_DAYS,
+    include_iam: bool = True,
 ) -> Iterator[dict[str, Any]]:
     for record in read_log(data):
-        item = normalize_record(record, raw_key, params_limit, retention_days)
+        item = normalize_record(record, raw_key, params_limit, retention_days, include_iam)
         if item:
             yield item
 
@@ -278,7 +315,7 @@ def main(argv: Iterable[str]) -> int:
             items.extend(normalize_log(fh.read(), raw_key=path))
     for item in sorted(items, key=lambda i: (i.get("username") or i.get("userId") or "", i["eventTime"])):
         print(format_line(item))
-    print(f"\n{len(items)} Identity Center events", file=sys.stderr)
+    print(f"\n{len(items)} user events", file=sys.stderr)
     return 0
 
 

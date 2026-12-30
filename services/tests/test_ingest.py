@@ -154,3 +154,22 @@ def test_enrichment_profile_written_to_user_index(aws):
     assert user["email"] == "jane@x"
     meta = aws["table"].get_item(Key={"pk": "META", "sk": "ACCOUNTS"})["Item"]
     assert meta["accounts"] == {fx.MEMBER: "Prod"}
+
+
+def test_iam_and_root_users_get_local_display_names(aws):
+    key = fx.log_key(name="iam")
+    body = fx.log_bytes([fx.iam_user_call(), fx.root_call()])
+    aws["s3"].put_object(Bucket="example-cloudtrail-logs", Key=key, Body=body)
+    assert ingest.process_object("example-cloudtrail-logs", key, _deps(aws)) == 2
+
+    iam = aws["table"].get_item(Key={"pk": "USERS", "sk": f"iam:{fx.MEMBER}:deploy-bot"})["Item"]
+    assert iam["displayName"] == f"deploy-bot (IAM user, {fx.MEMBER})"
+    root = aws["table"].get_item(Key={"pk": "USERS", "sk": f"root:{fx.MEMBER}"})["Item"]
+    assert root["displayName"] == f"root user ({fx.MEMBER})"
+
+
+def test_iam_tracking_can_be_turned_off(aws, monkeypatch):
+    monkeypatch.setenv("TRACK_IAM_USERS", "false")
+    key = fx.log_key(name="iamoff")
+    aws["s3"].put_object(Bucket="example-cloudtrail-logs", Key=key, Body=fx.log_bytes([fx.iam_user_call()]))
+    assert ingest.process_object("example-cloudtrail-logs", key, _deps(aws)) == 0

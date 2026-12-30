@@ -129,3 +129,31 @@ def test_cli(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "rds:RebootDBInstance" in out
     assert "app-task-role" not in out
+
+
+def test_iam_user_is_tracked_with_account_scoped_name():
+    r = _by_id([fx.iam_user_call()])["e0000000-0000-4000-8000-000000000021"]
+    assert r["username"] == f"iam:{fx.MEMBER}:deploy-bot"
+    assert r["actorType"] == "iam"
+    assert r["permissionSet"] == "IAM user"
+    assert r["sessionKey"] == f"{fx.MEMBER}:IAM user"
+    assert "userId" not in r
+
+
+def test_iam_user_console_login_is_a_signin():
+    r = _by_id([fx.iam_user_console_login()])["e0000000-0000-4000-8000-000000000022"]
+    assert r["username"] == f"iam:{fx.MEMBER}:Alice"
+    assert r["category"] == "signin"
+
+
+def test_root_user_is_tracked_with_its_session():
+    r = _by_id([fx.root_call()])["e0000000-0000-4000-8000-000000000023"]
+    assert r["username"] == f"root:{fx.MEMBER}"
+    assert r["actorType"] == "root"
+    assert r["sessionKey"] == f"{fx.MEMBER}:root user:2026-11-02T10:09:00Z"
+
+
+def test_iam_users_can_be_excluded():
+    records = [fx.iam_user_call(), fx.root_call(), fx.rds_reboot()]
+    out = list(n.normalize_log(fx.log_bytes(records), raw_key="k", include_iam=False))
+    assert [r["eventName"] for r in out] == ["RebootDBInstance"]
