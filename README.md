@@ -87,3 +87,9 @@ Try the normalizer on a downloaded log file: `cd services && PYTHONPATH=src .ven
   admin (14+ character passwords, TOTP MFA required by default, SRP only, no self-service recovery).
 - The raw event endpoint only reads CloudTrail log keys under the trail prefix; Lambda roles can read only that prefix and decrypt only via S3.
 - Timeline items store request parameters truncated to 2 KB; CloudTrail already redacts secret values.
+
+## License
+
+trailview is free and open source software, maintained by [Boris Yakimov](https://boris.contact/).
+It is licensed under the [GNU General Public License v3.0 or later](LICENSE). There is no charge to use it;
+running it incurs only the AWS charges for the resources it deploys in your account (see [COST.md](docs/COST.md)).

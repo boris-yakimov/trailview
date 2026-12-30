@@ -2,6 +2,7 @@
   "name": "trailview",
   "private": true,
   "version": "0.1.0",
+  "license": "GPL-3.0-or-later",
   "description": "Per-user activity timeline for AWS Organizations users managed via IAM Identity Center",
   "workspaces": [
     "infra",
