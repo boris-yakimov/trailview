@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 650" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">
+  <title id="t">trailview architecture</title>
+  <desc id="d">The organization CloudTrail trail writes log files to the Log Archive bucket. An EventBridge rule sends each new log file to an SQS queue, and the ingest Lambda normalizes events from Identity Center users into DynamoDB, optionally assuming a lookup role for account and user names. Admins sign in through Cognito, federated to Identity Center over SAML, and use a React app served by CloudFront. CloudFront forwards /api calls to an HTTP API with a JWT authorizer, whose Lambda reads DynamoDB and, for raw event detail, the original log file.</desc>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#475569"/>
+    </marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#7c3aed"/>
+    </marker>
+    <marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#0891b2"/>
+    </marker>
+    <style>
+      .zone{fill:#f8fafc;stroke:#cbd5e1;stroke-width:1.5}
+      .zl{font-size:13px;font-weight:600;fill:#334155}
+      .n{fill:#fff;stroke:#94a3b8;stroke-width:1.2;rx:8}
+      .n.ing{stroke:#ea580c}
+      .n.dat{stroke:#16a34a}
+      .n.srv{stroke:#2563eb}
+      .n.auth{stroke:#7c3aed}
+      .n.ops{stroke:#64748b;stroke-dasharray:4 3}
+      .h{font-size:12.5px;font-weight:600;fill:#0f172a;text-anchor:middle}
+      .s{font-size:10.5px;fill:#475569;text-anchor:middle}
+      .l{font-size:10.5px;fill:#334155}
+      .f{fill:none;stroke:#475569;stroke-width:1.6;marker-end:url(#a)}
+      .au{fill:none;stroke:#7c3aed;stroke-width:1.6;stroke-dasharray:6 4;marker-end:url(#b)}
+      .rd{fill:none;stroke:#0891b2;stroke-width:1.6;stroke-dasharray:2 4;marker-end:url(#c)}
+    </style>
+  </defs>
+
+  <!-- zones -->
+  <rect class="zone" x="20" y="60" width="250" height="400" rx="12"/>
+  <text class="zl" x="34" y="84">Management / IdC account</text>
+  <rect class="zone" x="300" y="60" width="680" height="520" rx="12"/>
+  <text class="zl" x="314" y="84">Log Archive account (TrailviewStack)</text>
+
+  <!-- management account -->
+  <rect class="n auth" x="40" y="100" width="210" height="56"/>
+  <text class="h" x="145" y="124">TrailviewLookupRole</text>
+  <text class="s" x="145" y="141">Orgs + Identity Store, read-only</text>
+
+  <rect class="n ing" x="40" y="200" width="210" height="56"/>
+  <text class="h" x="145" y="224">Organization trail</text>
+  <text class="s" x="145" y="241">mgmt events + S3 data (SSO only)</text>
+
+  <rect class="n auth" x="40" y="330" width="210" height="56"/>
+  <text class="h" x="145" y="354">IAM Identity Center</text>
+  <text class="s" x="145" y="371">SAML app, admin group only</text>
+
+  <!-- browser -->
+  <rect class="n srv" x="40" y="490" width="210" height="56"/>
+  <text class="h" x="145" y="514">Admin browser</text>
+  <text class="s" x="145" y="531">React + Vite SPA</text>
+
+  <!-- operations -->
+  <rect class="n ops" x="330" y="100" width="460" height="56"/>
+  <text class="h" x="560" y="124">Operations</text>
+  <text class="s" x="560" y="141">CloudWatch alarms → SNS email · AWS Budget (tag app=trailview) · 14-day logs</text>
+
+  <!-- ingestion row -->
+  <rect class="n dat" x="330" y="200" width="130" height="56"/>
+  <text class="h" x="395" y="224">Log bucket</text>
+  <text class="s" x="395" y="241">S3, SSE-KMS</text>
+
+  <rect class="n ing" x="495" y="200" width="130" height="56"/>
+  <text class="h" x="560" y="224">EventBridge rule</text>
+  <text class="s" x="560" y="241">*.json.gz created</text>
+
+  <rect class="n ing" x="660" y="200" width="130" height="56"/>
+  <text class="h" x="725" y="224">SQS queue</text>
+  <text class="s" x="725" y="241">+ dead-letter queue</text>
+
+  <rect class="n ing" x="825" y="200" width="130" height="56"/>
+  <text class="h" x="890" y="224">Ingest Lambda</text>
+  <text class="s" x="890" y="241">filter, normalize, enrich</text>
+
+  <!-- middle row -->
+  <rect class="n auth" x="330" y="330" width="130" height="56"/>
+  <text class="h" x="395" y="354">Cognito</text>
+  <text class="s" x="395" y="371">user pool, no sign-up</text>
+
+  <rect class="n dat" x="825" y="330" width="130" height="56"/>
+  <text class="h" x="890" y="354">DynamoDB</text>
+  <text class="s" x="890" y="371">trailview-events, TTL</text>
+
+  <!-- serving row -->
+  <rect class="n srv" x="330" y="490" width="130" height="56"/>
+  <text class="h" x="395" y="514">CloudFront</text>
+  <text class="s" x="395" y="531">private S3 SPA (OAC)</text>
+
+  <rect class="n srv" x="495" y="490" width="130" height="56"/>
+  <text class="h" x="560" y="514">HTTP API</text>
+  <text class="s" x="560" y="531">JWT authorizer</text>
+
+  <rect class="n srv" x="660" y="490" width="130" height="56"/>
+  <text class="h" x="725" y="514">API Lambda</text>
+  <text class="s" x="725" y="531">query, raw detail</text>
+
+  <!-- data flow -->
+  <path class="f" d="M250 228H328"/>
+  <text class="l" x="262" y="220">log files</text>
+  <path class="f" d="M460 228H493"/>
+  <path class="f" d="M625 228H658"/>
+  <path class="f" d="M790 228H823"/>
+  <path class="f" d="M890 256V328"/>
+  <text class="l" x="898" y="298">BatchWrite</text>
+
+  <path class="f" d="M250 518H328"/>
+  <text class="l" x="262" y="510">HTTPS</text>
+  <path class="f" d="M460 518H493"/>
+  <text class="l" x="463" y="510">/api/*</text>
+  <path class="f" d="M625 518H658"/>
+  <path class="f" d="M790 518H890V388"/>
+  <text class="l" x="800" y="510">Query</text>
+
+  <!-- raw detail and lookups -->
+  <path class="rd" d="M725 490V300H420V258"/>
+  <text class="l" x="590" y="294">raw event: GetObject + kms:Decrypt</text>
+  <path class="rd" d="M920 200V30H225V98"/>
+  <text class="l" x="480" y="24">sts:AssumeRole (optional): account and user names</text>
+
+  <!-- auth -->
+  <path class="au" d="M250 350H328"/>
+  <text class="l" x="262" y="342">SAML</text>
+  <path class="au" d="M230 490V472H285V374H328"/>
+  <text class="l" x="291" y="410">OIDC</text>
+  <text class="l" x="291" y="423">+PKCE</text>
+  <path class="au" d="M460 358H560V488"/>
+  <text class="l" x="468" y="350">JWT validation</text>
+
+  <!-- legend -->
+  <g transform="translate(20 612)">
+    <path class="f" d="M0 0H36"/><text class="l" x="44" y="4">data flow</text>
+    <path class="au" d="M130 0H166"/><text class="l" x="174" y="4">authentication</text>
+    <path class="rd" d="M290 0H326"/><text class="l" x="334" y="4">on-demand read / cross-account</text>
+    <rect class="n ing" x="540" y="-9" width="18" height="18" style="rx:3"/><text class="l" x="564" y="4">ingestion</text>
+    <rect class="n dat" x="640" y="-9" width="18" height="18" style="rx:3"/><text class="l" x="664" y="4">storage</text>
+    <rect class="n srv" x="730" y="-9" width="18" height="18" style="rx:3"/><text class="l" x="754" y="4">serving</text>
+    <rect class="n auth" x="820" y="-9" width="18" height="18" style="rx:3"/><text class="l" x="844" y="4">identity</text>
+  </g>
+</svg>

@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>trailview: per-user AWS activity timeline</title>
+  <meta name="description" content="trailview turns the organization CloudTrail trail into a per-user activity timeline for IAM Identity Center users. Serverless, pay-per-use, deployed into the Log Archive account.">
+  <link rel="canonical" href="https://trailview.boris.contact/">
+  <meta property="og:title" content="trailview">
+  <meta property="og:description" content="Per-user activity timeline for AWS Organizations users managed via IAM Identity Center.">
+  <meta property="og:url" content="https://trailview.boris.contact/">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap">
+      <p class="brand"><img src="/favicon.svg" alt="" width="28" height="28"> trailview</p>
+      <h1>Who did what, in which account, as whom.</h1>
+      <p class="lead">
+        trailview builds a per-user activity timeline for AWS Organizations users managed through IAM Identity Center.
+        It reads the organization CloudTrail trail and shows sign-ins, the accounts and permission sets used,
+        every API call and S3 object access, grouped by day and session.
+      </p>
+      <ul class="facts">
+        <li>Serverless, pay-per-use</li>
+        <li>Runs in the Log Archive account</li>
+        <li>5–15 min ingestion delay</li>
+        <li>90-day retention</li>
+      </ul>
+    </div>
+  </header>
+
+  <nav class="toc wrap" aria-label="Contents">
+    <a href="#architecture">Architecture</a>
+    <a href="#ingestion">Ingestion</a>
+    <a href="#storage">Storage</a>
+    <a href="#api">API and UI</a>
+    <a href="#auth">Authentication</a>
+    <a href="#ops">Operations</a>
+    <a href="#cost">Cost</a>
+    <a href="#code">Code layout</a>
+  </nav>
+
+  <main class="wrap">
+    <section id="architecture">
+      <h2>Architecture</h2>
+      <p>
+        The app is one CDK stack, <code>TrailviewStack</code>, deployed into the Log Archive account in the log bucket's region.
+        The organization trail and Identity Center stay where they are. An optional read-only lookup role in the management
+        (or delegated admin) account supplies account and user names.
+      </p>
+      <figure class="diagram">
+        <a href="/architecture.svg" title="Open the diagram full size">
+          <img src="/architecture.svg" width="1000" height="650"
+               alt="Architecture diagram. The organization trail writes log files to the Log Archive bucket; an EventBridge rule queues each new file in SQS; the ingest Lambda writes normalized events to DynamoDB, optionally assuming a lookup role for names. Admins sign in through Cognito federated to Identity Center, load the SPA from CloudFront, and call an HTTP API with a JWT authorizer whose Lambda reads DynamoDB and the raw log files.">
+        </a>
+        <figcaption>Data flows left to right through ingestion and bottom to top through serving. Click to open full size.</figcaption>
+      </figure>
+
+      <ol class="flow">
+        <li>CloudTrail delivers a gzipped log file to the Log Archive bucket.</li>
+        <li>S3 emits an <em>Object Created</em> event to EventBridge; a rule matching <code>*/CloudTrail/*.json.gz</code> under the trail prefix sends it to SQS.</li>
+        <li>The ingest Lambda reads the file, keeps only events from Identity Center users, normalizes and enriches them, and batch-writes them to DynamoDB.</li>
+        <li>An admin opens the UI on CloudFront, signs in through Cognito and Identity Center, and browses the timeline through the <code>/api/*</code> routes.</li>
+      </ol>
+    </section>
+
+    <section id="ingestion">
+      <h2>Ingestion</h2>
+      <div class="cards">
+        <article>
+          <h3>Source</h3>
+          <p>
+            The existing organization trail, delivering to an SSE-KMS bucket. CloudTrail Lake is not used and there is no backfill:
+            data is collected from deployment onward. Management events are already logged. S3 object data events are added
+            only for <code>AWSReservedSSO_*</code> sessions using an advanced event selector on <code>userIdentity.arn</code>,
+            so workload S3 traffic never reaches the log or the bill.
+          </p>
+        </article>
+        <article>
+          <h3>Queue</h3>
+          <p>
+            S3 → EventBridge notifications are free and coexist with existing bucket notifications. SQS buffers files
+            (batch size 10, 30 s batching window, concurrency 5) and moves a file to the dead-letter queue after 5 failed attempts.
+          </p>
+        </article>
+        <article>
+          <h3>Normalizer</h3>
+          <p>
+            Python 3.12 on ARM. Detects <code>AWSReservedSSO_</code> role sessions and Identity Center sign-in and portal events,
+            extracts the username, permission set and session, assigns a category, summarizes resources and truncates request
+            parameters to 2 KB. Writes are idempotent, so SQS redelivery is harmless. Partial batch failures retry only the failed files.
+          </p>
+        </article>
+        <article>
+          <h3>Enrichment</h3>
+          <p>
+            Portal events carry only an Identity Center user ID. The ingester learns ID → name mappings from assumed-role
+            events in the same file and stores them as aliases. With the lookup role configured it also resolves account
+            names and display names, cached for 6 hours, and falls back to raw IDs on failure.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section id="storage">
+      <h2>Storage</h2>
+      <p>One on-demand DynamoDB table, <code>trailview-events</code>, with TTL-based expiry (90 days by default).</p>
+      <div class="table">
+        <table>
+          <thead><tr><th>Item</th><th>PK</th><th>SK</th><th>Contents</th></tr></thead>
+          <tbody>
+            <tr><td>Event</td><td><code>USER#&lt;username&gt;</code></td><td><code>&lt;eventTime&gt;#&lt;eventID&gt;</code></td><td>account, region, permission set, session, event source and name, read-only flag, category, resources, source IP, user agent, error code, truncated request parameters, S3 key of the source log</td></tr>
+            <tr><td>User index</td><td><code>USERS</code></td><td><code>&lt;username&gt;</code></td><td>display name, email, last seen</td></tr>
+            <tr><td>User alias</td><td><code>UID#&lt;id&gt;</code></td><td><code>USER</code></td><td>Identity Center user ID → username</td></tr>
+            <tr><td>Accounts</td><td><code>META</code></td><td><code>ACCOUNTS</code></td><td>account ID → name map for the account filter</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The full original event is never copied. The detail view reads it on demand from the source log file.</p>
+    </section>
+
+    <section id="api">
+      <h2>API and UI</h2>
+      <div class="cards">
+        <article>
+          <h3>HTTP API</h3>
+          <p>Served same-origin through CloudFront at <code>/api/*</code>, so no CORS. Every route requires a Cognito JWT. Throttled to 20 req/s.</p>
+          <ul class="routes">
+            <li><code>GET /api/me</code></li>
+            <li><code>GET /api/users</code></li>
+            <li><code>GET /api/accounts</code></li>
+            <li><code>GET /api/users/{user}/events</code> <span>date range, account, action, text filters; opaque cursor</span></li>
+            <li><code>GET /api/events/detail</code> <span>raw event from the source log, key must be under the trail prefix</span></li>
+          </ul>
+        </article>
+        <article>
+          <h3>Timeline</h3>
+          <p>
+            A React + Vite SPA. Events are grouped by day and session (“signed in → account X as permission set Y”).
+            Each event is classified as sign-in, read, create, change or delete from its verb; deletes are red, creates green,
+            changes orange and failed calls dashed. Each session gets a short summary of what changed. Browsing (read-only calls)
+            is hidden unless requested. Filters live in the URL; a drawer shows the raw JSON.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section id="auth">
+      <h2>Authentication and security</h2>
+      <ul class="checks">
+        <li>Cognito user pool with no self sign-up. Sign-in is federated over SAML to a customer-managed Identity Center application assigned only to the admin group. The API can additionally check the <code>groups</code> claim.</li>
+        <li>Optional temporary local users created by an admin: 14+ character passwords, TOTP MFA required, SRP only, no self-service recovery.</li>
+        <li>The SPA uses the authorization code flow with PKCE. Tokens last one hour.</li>
+        <li>CloudFront serves the SPA from a private bucket via Origin Access Control, enforces HTTPS and sends CSP, HSTS, frame and referrer headers.</li>
+        <li>An optional CloudFront Function IP allow list returns 403 to other viewers on both the UI and the API.</li>
+        <li>Lambda roles can read only the trail prefix and decrypt only via S3. The lookup role trusts only the ingest role and can only list accounts and read users.</li>
+      </ul>
+    </section>
+
+    <section id="ops">
+      <h2>Operations</h2>
+      <ul class="checks">
+        <li>Alarms to an SNS email topic: messages in the DLQ, ingest errors, throttles and backlog older than an hour, API errors. A script redrives the DLQ after a fix.</li>
+        <li>AWS Budget on the <code>app=trailview</code> tag (default $25/month, alert at 80%).</li>
+        <li>Lambda logs kept 14 days.</li>
+        <li>Teardown keeps the table, user pool and web bucket by default.</li>
+      </ul>
+    </section>
+
+    <section id="cost">
+      <h2>Cost</h2>
+      <p>
+        Cost scales with users (stored events) and accounts (log files read). Estimates at us-east-1 list prices:
+        about <strong>$0.45 per active user</strong> and <strong>$0.22 per account</strong> per month, plus $1–5 fixed.
+      </p>
+      <div class="table">
+        <table>
+          <thead><tr><th>Org size</th><th>Accounts</th><th>Users</th><th>Est. monthly</th></tr></thead>
+          <tbody>
+            <tr><td>Small</td><td>5</td><td>10</td><td>~$6–7</td></tr>
+            <tr><td>Medium</td><td>20</td><td>20</td><td>~$15</td></tr>
+            <tr><td>Large</td><td>100</td><td>100</td><td>~$70</td></tr>
+            <tr><td>Very large</td><td>500</td><td>500</td><td>~$340</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">DynamoDB storage is the largest user-driven line. Filtering S3 data events to Identity Center sessions is what keeps the CloudTrail bill small.</p>
+    </section>
+
+    <section id="code">
+      <h2>Code layout</h2>
+      <div class="table">
+        <table>
+          <thead><tr><th>Path</th><th>Contents</th></tr></thead>
+          <tbody>
+            <tr><td><code>services/</code></td><td>Python 3.12 Lambdas: <code>normalize</code>, <code>ingest</code>, <code>enrich</code>, <code>api</code></td></tr>
+            <tr><td><code>infra/</code></td><td>CDK (TypeScript): <code>TrailviewStack</code> and <code>TrailviewLookupRoleStack</code></td></tr>
+            <tr><td><code>web/</code></td><td>React + Vite SPA</td></tr>
+            <tr><td><code>scripts/</code></td><td>Enable filtered data events, deploy the lookup role, manage local users, redrive the DLQ</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <p>trailview · <a href="https://boris.contact/">boris.contact</a></p>
+  </footer>
+</body>
+</html>
