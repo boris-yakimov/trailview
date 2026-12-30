@@ -23,7 +23,7 @@ new TrailviewStack(app, "TrailviewStack", {
 
 if (config.lookupRoleAccount) {
   new LookupRoleStack(app, "TrailviewLookupRoleStack", {
-    env: { account: config.lookupRoleAccount, region: config.identityCenter.region },
+    env: { account: config.lookupRoleAccount, region: config.identityCenter?.region ?? config.region },
     description: "trailview: read-only lookup role (Organizations, Identity Store)",
     config,
   });

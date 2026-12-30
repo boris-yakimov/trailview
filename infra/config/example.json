@@ -1,32 +1,6 @@
 {
   "account": "111111111111",
   "region": "eu-central-1",
-  "organizationId": "o-exampleorg1",
   "logBucketName": "example-cloudtrail-logs",
-  "logPrefix": "",
-  "logKmsKeyArn": "arn:aws:kms:eu-central-1:111111111111:key/00000000-0000-0000-0000-000000000000",
-  "enableBucketEventBridge": true,
-  "identityCenter": {
-    "identityStoreId": "d-0000000000",
-    "region": "eu-central-1",
-    "samlMetadataUrl": "",
-    "adminGroupId": ""
-  },
-  "lookupRoleArn": "",
-  "lookupRoleAccount": "222222222222",
-  "localUsers": {
-    "enabled": false,
-    "mfa": "required"
-  },
-  "retentionDays": 90,
-  "alarmEmail": "",
-  "allowedCidrs": [],
-  "monthlyBudgetUsd": 25,
-  "removalPolicy": "retain",
-  "extraCallbackUrls": [],
-  "tags": {
-    "Application": "trailview",
-    "app": "trailview",
-    "ManagedBy": "CDK"
-  }
+  "adminEmail": "admin@example.com"
 }

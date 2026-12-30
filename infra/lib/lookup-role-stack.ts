@@ -1,6 +1,6 @@
 import { BootstraplessSynthesizer, CfnOutput, Duration, Stack, type StackProps, Tags, aws_iam as iam } from "aws-cdk-lib";
 import type { Construct } from "constructs";
-import type { TrailviewConfig } from "./config.js";
+import { DEFAULT_TAGS, type TrailviewConfig } from "./config.js";
 import { INGEST_ROLE_NAME } from "./trailview-stack.js";
 
 export const LOOKUP_ROLE_NAME = "TrailviewLookupRole";
@@ -14,7 +14,7 @@ export class LookupRoleStack extends Stack {
   constructor(scope: Construct, id: string, props: StackProps & { config: TrailviewConfig }) {
     super(scope, id, { ...props, synthesizer: new BootstraplessSynthesizer() });
     const c = props.config;
-    for (const [k, v] of Object.entries(c.tags)) Tags.of(this).add(k, v);
+    for (const [k, v] of Object.entries(c.tags ?? DEFAULT_TAGS)) Tags.of(this).add(k, v);
 
     const role = new iam.Role(this, "LookupRole", {
       roleName: LOOKUP_ROLE_NAME,
@@ -29,7 +29,7 @@ export class LookupRoleStack extends Stack {
       new iam.PolicyStatement({
         actions: ["identitystore:DescribeUser", "identitystore:GetUserId"],
         resources: [
-          `arn:aws:identitystore::*:identitystore/${c.identityCenter.identityStoreId}`,
+          `arn:aws:identitystore::*:identitystore/${c.identityCenter?.identityStoreId}`,
           "arn:aws:identitystore:::user/*",
         ],
       }),
