@@ -29,11 +29,15 @@ import {
   aws_sqs as sqs,
 } from "aws-cdk-lib";
 import type { Construct } from "constructs";
-import { type TrailviewConfig, trailKeyPrefix } from "./config.js";
+import { DEFAULT_TAGS, localUsersEnabled, type TrailviewConfig, trailKeyPrefix } from "./config.js";
 import { viewerRequestCode } from "./ip-allowlist.js";
+import { type ReleaseOptions, releaseAssets, releaseParameters } from "./release.js";
 
 export interface TrailviewStackProps extends StackProps {
-  config: TrailviewConfig;
+  /** Deployment configuration. Required unless `release` is set (then the settings are template parameters). */
+  config?: TrailviewConfig;
+  /** Build the standalone CloudFormation release (use with ReleaseSynthesizer). */
+  release?: ReleaseOptions;
   /** Built SPA directory (web/dist). */
   webAssetPath: string;
   /** Python sources (services/src). */
@@ -51,14 +55,19 @@ export class TrailviewStack extends Stack {
 
   constructor(scope: Construct, id: string, props: TrailviewStackProps) {
     super(scope, id, props);
-    const c = props.config;
+    const rel = props.release ? releaseParameters(this) : undefined;
+    const c = rel?.config ?? props.config;
+    if (!c) throw new Error("TrailviewStack needs config or release");
     const destroy = c.removalPolicy === "destroy";
     const removalPolicy = destroy ? RemovalPolicy.DESTROY : RemovalPolicy.RETAIN;
-    const retentionDays = c.retentionDays ?? 90;
-    const prefix = trailKeyPrefix(c);
+    const retentionDays = rel?.retentionDays ?? String(c.retentionDays ?? 90);
+    const prefix = rel?.prefix ?? trailKeyPrefix(c);
     const servicesPath = props.servicesPath ?? path.resolve(import.meta.dirname, "..", "..", "services", "src");
 
-    for (const [k, v] of Object.entries(c.tags)) Tags.of(this).add(k, v);
+    const tags = c.tags ?? DEFAULT_TAGS;
+    const ic = c.identityCenter ?? {};
+    const alarmEmail = c.alarmEmail || c.adminEmail;
+    for (const [k, v] of Object.entries(tags)) Tags.of(this).add(k, v);
 
     // ---------------------------------------------------------------- storage
     const table = new dynamodb.Table(this, "Events", {
@@ -118,7 +127,7 @@ export class TrailviewStack extends Stack {
         TABLE_NAME: table.tableName,
         LOG_BUCKET: c.logBucketName,
         LOG_PREFIX: prefix,
-        RETENTION_DAYS: String(retentionDays),
+        RETENTION_DAYS: retentionDays,
       },
     };
     const logGroup = (name: string) =>
@@ -133,9 +142,11 @@ export class TrailviewStack extends Stack {
         actions: ["s3:GetObject"],
         resources: [logBucket.arnForObjects(`${prefix}*`)],
       }),
+      // SSE-KMS logs. Without a configured key ARN any key is allowed, but only via S3 in this region,
+      // so it only decrypts objects the role can already read (the trail prefix above).
       new iam.PolicyStatement({
         actions: ["kms:Decrypt"],
-        resources: [c.logKmsKeyArn],
+        resources: [c.logKmsKeyArn || "*"],
         conditions: { StringEquals: { "kms:ViaService": `s3.${c.region}.amazonaws.com` } },
       }),
     ];
@@ -161,8 +172,9 @@ export class TrailviewStack extends Stack {
       environment: {
         ...fnDefaults.environment,
         LOOKUP_ROLE_ARN: c.lookupRoleArn ?? "",
-        IDENTITY_STORE_ID: c.identityCenter.identityStoreId,
-        IDENTITY_CENTER_REGION: c.identityCenter.region,
+        IDENTITY_STORE_ID: ic.identityStoreId ?? "",
+        IDENTITY_CENTER_REGION: ic.region ?? "",
+        TRACK_IAM_USERS: rel?.trackIamUsers ?? String(c.trackIamUsers ?? true),
       },
     });
     table.grantReadWriteData(ingestFn);
@@ -176,7 +188,7 @@ export class TrailviewStack extends Stack {
     );
 
     // ---------------------------------------------------------------- auth
-    const localUsers = c.localUsers?.enabled === true;
+    const localUsers = localUsersEnabled(c);
     const mfa = c.localUsers?.mfa ?? "required";
     const userPool = new cognito.UserPool(this, "UserPool", {
       userPoolName: "trailview",
@@ -184,7 +196,7 @@ export class TrailviewStack extends Stack {
       featurePlan: cognito.FeaturePlan.LITE,
       signInAliases: { email: true },
       customAttributes: { groups: new cognito.StringAttribute({ maxLen: 2048, mutable: true }) },
-      // Local users only: admins create them (scripts/create-user.sh) and reset passwords
+      // Local users only: admins create them (adminEmail, scripts/manage-user.sh) and reset passwords
       // with admin-set-user-password; there is no self-service recovery.
       accountRecovery: cognito.AccountRecovery.NONE,
       passwordPolicy: {
@@ -205,11 +217,11 @@ export class TrailviewStack extends Stack {
     const cognitoHost = `${domainPrefix}.auth.${c.region}.amazoncognito.com`;
 
     let idp: cognito.UserPoolIdentityProviderSaml | undefined;
-    if (c.identityCenter.samlMetadataUrl) {
+    if (ic.samlMetadataUrl) {
       idp = new cognito.UserPoolIdentityProviderSaml(this, "IdentityCenterIdp", {
         userPool,
         name: IDP_NAME,
-        metadata: cognito.UserPoolIdentityProviderSamlMetadata.url(c.identityCenter.samlMetadataUrl),
+        metadata: cognito.UserPoolIdentityProviderSamlMetadata.url(ic.samlMetadataUrl),
         attributeMapping: {
           email: cognito.ProviderAttribute.other("email"),
           fullname: cognito.ProviderAttribute.other("name"),
@@ -305,6 +317,29 @@ export class TrailviewStack extends Stack {
     const siteUrl = `https://${distribution.distributionDomainName}/`;
     const extra = c.extraCallbackUrls ?? [];
 
+    // Invitation email for local users, with the sign-in URL.
+    (userPool.node.defaultChild as cognito.CfnUserPool).addPropertyOverride(
+      "AdminCreateUserConfig.InviteMessageTemplate",
+      {
+        EmailSubject: "Your trailview account",
+        EmailMessage:
+          `You have been given access to trailview.<br><br>Open ${siteUrl} and sign in with<br>` +
+          "Email: {username}<br>Temporary password: {####}<br><br>" +
+          "You will choose a new password at first sign-in. The temporary password expires in 3 days.",
+      },
+    );
+    if (c.adminEmail && localUsers) {
+      new cognito.CfnUserPoolUser(this, "AdminUser", {
+        userPoolId: userPool.userPoolId,
+        username: c.adminEmail,
+        desiredDeliveryMediums: ["EMAIL"],
+        userAttributes: [
+          { name: "email", value: c.adminEmail },
+          { name: "email_verified", value: "true" },
+        ],
+      });
+    }
+
     const client = userPool.addClient("WebClient", {
       userPoolClientName: "trailview-web",
       generateSecret: false,
@@ -343,7 +378,7 @@ export class TrailviewStack extends Stack {
       timeout: Duration.seconds(15),
       role: apiRole,
       logGroup: logGroup("Api"),
-      environment: { ...fnDefaults.environment, ADMIN_GROUP_ID: c.identityCenter.adminGroupId ?? "" },
+      environment: { ...fnDefaults.environment, ADMIN_GROUP_ID: ic.adminGroupId ?? "" },
     });
     table.grantReadData(apiFn);
 
@@ -382,7 +417,7 @@ export class TrailviewStack extends Stack {
 
     // ---------------------------------------------------------------- operations
     const topic = new sns.Topic(this, "Alarms", { topicName: "trailview-alarms", enforceSSL: true });
-    if (c.alarmEmail) topic.addSubscription(new subs.EmailSubscription(c.alarmEmail));
+    if (alarmEmail) topic.addSubscription(new subs.EmailSubscription(alarmEmail));
     const alarm = (id: string, metric: cw.IMetric, threshold: number, description: string) => {
       const a = new cw.Alarm(this, id, {
         alarmName: `trailview-${id.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase()}`,
@@ -411,9 +446,9 @@ export class TrailviewStack extends Stack {
         budgetType: "COST",
         timeUnit: "MONTHLY",
         budgetLimit: { amount: c.monthlyBudgetUsd ?? 25, unit: "USD" },
-        costFilters: { TagKeyValue: [`user:app$${c.tags.app ?? "trailview"}`] },
+        costFilters: { TagKeyValue: [`user:app$${tags.app ?? "trailview"}`] },
       },
-      notificationsWithSubscribers: c.alarmEmail
+      notificationsWithSubscribers: alarmEmail
         ? [
             {
               notification: {
@@ -422,7 +457,7 @@ export class TrailviewStack extends Stack {
                 threshold: 80,
                 thresholdType: "PERCENTAGE",
               },
-              subscribers: [{ subscriptionType: "EMAIL", address: c.alarmEmail }],
+              subscribers: [{ subscriptionType: "EMAIL", address: alarmEmail }],
             },
           ]
         : [],
@@ -443,5 +478,7 @@ export class TrailviewStack extends Stack {
     out("IngestRoleArn", ingestRole.roleArn);
     out("ApiRoleArn", apiRole.roleArn);
     out("ApiEndpoint", api.apiEndpoint);
+
+    if (props.release) releaseAssets(this, props.release);
   }
 }

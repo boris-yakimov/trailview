@@ -1,0 +1,39 @@
+# Publishes the CloudFormation release when a version tag is pushed:
+#   git tag v0.2.0 && git push origin v0.2.0
+# The release gets trailview.template.json, trailview-assets.zip and SHA256SUMS.
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          npm ci
+          python -m venv services/.venv
+          services/.venv/bin/pip install -e 'services[dev]'
+      - name: Test
+        run: npm test && npm run lint
+      - name: Build release
+        run: scripts/build-release.sh "${GITHUB_REF_NAME#v}"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --title "trailview $GITHUB_REF_NAME" --generate-notes \
+            dist/release/trailview.template.json dist/release/trailview-assets.zip dist/release/SHA256SUMS

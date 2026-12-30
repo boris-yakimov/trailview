@@ -6,14 +6,17 @@ import { Match, Template } from "aws-cdk-lib/assertions";
 import { describe, expect, it } from "vitest";
 import { loadConfig, type TrailviewConfig, trailKeyPrefix, validateConfig } from "../lib/config.js";
 import { LookupRoleStack } from "../lib/lookup-role-stack.js";
+import { ASSETS_SHA256_PLACEHOLDER, ReleaseSynthesizer } from "../lib/release.js";
 import { TrailviewStack } from "../lib/trailview-stack.js";
 
-const base = loadConfig("example", resolve(import.meta.dirname, "..", "config"));
+const configDir = resolve(import.meta.dirname, "..", "config");
+const base = loadConfig("example.full", configDir);
+const minimal = loadConfig("example", configDir);
 const web = mkdtempSync(join(tmpdir(), "trailview-web-"));
 writeFileSync(join(web, "index.html"), "<!doctype html>");
 
-function synth(overrides: Partial<TrailviewConfig> = {}) {
-  const config = validateConfig({ ...base, ...overrides, identityCenter: { ...base.identityCenter, ...overrides.identityCenter } });
+function synth(overrides: Partial<TrailviewConfig> = {}, from: TrailviewConfig = base) {
+  const config = validateConfig({ ...from, ...overrides, identityCenter: { ...from.identityCenter, ...overrides.identityCenter } });
   const app = new App();
   const stack = new TrailviewStack(app, "TrailviewStack", {
     env: { account: config.account, region: config.region },
@@ -37,6 +40,15 @@ describe("config", () => {
   it("builds the org trail prefix", () => {
     expect(trailKeyPrefix(base)).toBe("AWSLogs/o-exampleorg1/");
     expect(trailKeyPrefix({ ...base, logPrefix: "trail" })).toBe("trail/AWSLogs/o-exampleorg1/");
+  });
+  it("reads all trails under AWSLogs/ without an organization ID", () => {
+    expect(trailKeyPrefix(minimal)).toBe("AWSLogs/");
+    expect(trailKeyPrefix({ logPrefix: "trail" })).toBe("trail/AWSLogs/");
+  });
+  it("needs only account, region and bucket", () => {
+    expect(() => validateConfig({ account: "111111111111", region: "us-east-1", logBucketName: "b" })).not.toThrow();
+    expect(() => validateConfig({ ...minimal, adminEmail: "nope" })).toThrow(/adminEmail/);
+    expect(() => validateConfig({ ...minimal, lookupRoleAccount: "222222222222" })).toThrow(/identityStoreId/);
   });
 });
 
@@ -280,5 +292,110 @@ describe("LookupRoleStack", () => {
     const stmts = Object.values(t.findResources("AWS::IAM::Policy")).flatMap((p) => p.Properties.PolicyDocument.Statement);
     const actions = stmts.flatMap((s) => [s.Action].flat());
     expect(actions.sort()).toEqual(["identitystore:DescribeUser", "identitystore:GetUserId", "organizations:ListAccounts"]);
+  });
+});
+
+describe("TrailviewStack with the minimal config (any account, any trail)", () => {
+  const t = synth({}, minimal);
+
+  it("matches log files of organization and single-account trails", () => {
+    t.hasResourceProperties("AWS::Events::Rule", {
+      EventPattern: Match.objectLike({
+        detail: { bucket: { name: ["example-cloudtrail-logs"] }, object: { key: [{ wildcard: "AWSLogs/*/CloudTrail/*.json.gz" }] } },
+      }),
+    });
+  });
+
+  it("decrypts SSE-KMS logs only through S3 when no key is configured", () => {
+    t.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Action: "kms:Decrypt",
+            Resource: "*",
+            Condition: { StringEquals: { "kms:ViaService": "s3.eu-central-1.amazonaws.com" } },
+          }),
+        ]),
+      },
+    });
+  });
+
+  it("creates the first admin as a local user and emails the sign-in URL", () => {
+    t.hasResourceProperties("AWS::Cognito::UserPoolUser", {
+      Username: "admin@example.com",
+      DesiredDeliveryMediums: ["EMAIL"],
+    });
+    t.hasResourceProperties("AWS::Cognito::UserPoolClient", { SupportedIdentityProviders: ["COGNITO"] });
+    t.hasResourceProperties("AWS::Cognito::UserPool", {
+      AdminCreateUserConfig: Match.objectLike({
+        AllowAdminCreateUserOnly: true,
+        InviteMessageTemplate: Match.objectLike({ EmailSubject: "Your trailview account" }),
+      }),
+    });
+  });
+
+  it("records IAM users and sends alarms to the admin", () => {
+    t.hasResourceProperties("AWS::Lambda::Function", {
+      FunctionName: "trailview-ingest",
+      Environment: { Variables: Match.objectLike({ TRACK_IAM_USERS: "true", IDENTITY_STORE_ID: "" }) },
+    });
+    t.hasResourceProperties("AWS::SNS::Subscription", { Protocol: "email", Endpoint: "admin@example.com" });
+  });
+
+  it("tags resources with app=trailview by default", () => {
+    t.hasResourceProperties("AWS::DynamoDB::Table", { Tags: [{ Key: "app", Value: "trailview" }] });
+  });
+});
+
+describe("CloudFormation release (no CDK needed to deploy)", () => {
+  const app = new App({ context: { "aws:cdk:enable-path-metadata": false } });
+  const stack = new TrailviewStack(app, "trailview", {
+    synthesizer: new ReleaseSynthesizer(),
+    analyticsReporting: false,
+    release: { version: "1.2.3", assetsUrl: "https://example.com/trailview-assets.zip" },
+    webAssetPath: web,
+  });
+  const t = Template.fromStack(stack);
+  const json = JSON.stringify(t.toJSON());
+
+  it("asks only for the bucket and admin email; the rest has defaults", () => {
+    const params = t.toJSON().Parameters as Record<string, { Default?: unknown }>;
+    expect(Object.keys(params).sort()).toEqual(
+      ["AdminEmail", "AssetsUrl", "LogBucketName", "LogPrefix", "RetentionDays", "TrackIamUsers"].sort(),
+    );
+    const required = Object.entries(params).filter(([, p]) => p.Default === undefined).map(([k]) => k);
+    expect(required.sort()).toEqual(["AdminEmail", "LogBucketName"]);
+  });
+
+  it("does not depend on CDK bootstrap", () => {
+    expect(json).not.toMatch(/cdk-hnb659fds|BootstrapVersion|AWS::CDK::Metadata/);
+  });
+
+  it("loads all code from the staging bucket after the checksum-verified fetch", () => {
+    t.hasResourceProperties("Custom::TrailviewAssets", {
+      Url: { Ref: "AssetsUrl" },
+      Sha256: ASSETS_SHA256_PLACEHOLDER,
+      Version: "1.2.3",
+    });
+    const fns = t.findResources("AWS::Lambda::Function");
+    for (const [id, fn] of Object.entries(fns)) {
+      if (fn.Properties.Code.ZipFile) continue;
+      expect(fn.Properties.Code.S3Bucket).toEqual({ Ref: "ReleaseAssets" });
+      expect(fn.DependsOn, id).toContain("Assets");
+    }
+  });
+
+  it("uses the parameters at deploy time", () => {
+    t.hasResourceProperties("AWS::Lambda::Function", {
+      FunctionName: "trailview-ingest",
+      Environment: {
+        Variables: Match.objectLike({
+          LOG_BUCKET: { Ref: "LogBucketName" },
+          RETENTION_DAYS: { Ref: "RetentionDays" },
+          TRACK_IAM_USERS: { Ref: "TrackIamUsers" },
+        }),
+      },
+    });
+    t.hasResourceProperties("AWS::Cognito::UserPoolUser", { Username: { Ref: "AdminEmail" } });
   });
 });

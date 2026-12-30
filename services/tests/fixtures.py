@@ -262,3 +262,57 @@ def log_key(account: str = MEMBER, region: str = "eu-central-1", name: str = "ab
         f"AWSLogs/{ORG}/{account}/CloudTrail/{region}/2026/11/02/"
         f"{account}_CloudTrail_{region}_20261102T0905Z_{name}.json.gz"
     )
+
+
+def iam_user_call() -> dict[str, Any]:
+    """An IAM user (access key) changing a security group."""
+    return _base(
+        "e0000000-0000-4000-8000-000000000021",
+        "AuthorizeSecurityGroupIngress",
+        "ec2.amazonaws.com",
+        "2026-11-02T10:00:00Z",
+        userIdentity={
+            "type": "IAMUser",
+            "principalId": "AIDAEXAMPLE",
+            "arn": f"arn:aws:iam::{MEMBER}:user/deploy-bot",
+            "accountId": MEMBER,
+            "accessKeyId": "AKIAEXAMPLE",
+            "userName": "deploy-bot",
+        },
+        requestParameters={"groupId": "sg-0123456789abcdef0"},
+    )
+
+
+def iam_user_console_login() -> dict[str, Any]:
+    return _base(
+        "e0000000-0000-4000-8000-000000000022",
+        "ConsoleLogin",
+        "signin.amazonaws.com",
+        "2026-11-02T10:05:00Z",
+        eventType="AwsConsoleSignIn",
+        userIdentity={
+            "type": "IAMUser",
+            "principalId": "AIDAEXAMPLE2",
+            "arn": f"arn:aws:iam::{MEMBER}:user/Alice",
+            "accountId": MEMBER,
+            "userName": "Alice",
+        },
+        responseElements={"ConsoleLogin": "Success"},
+    )
+
+
+def root_call() -> dict[str, Any]:
+    return _base(
+        "e0000000-0000-4000-8000-000000000023",
+        "DeleteBucket",
+        "s3.amazonaws.com",
+        "2026-11-02T10:10:00Z",
+        userIdentity={
+            "type": "Root",
+            "principalId": MEMBER,
+            "arn": f"arn:aws:iam::{MEMBER}:root",
+            "accountId": MEMBER,
+            "sessionContext": {"attributes": {"creationDate": "2026-11-02T10:09:00Z", "mfaAuthenticated": "true"}},
+        },
+        requestParameters={"bucketName": "old-bucket"},
+    )

@@ -1,4 +1,4 @@
-"""SQS-triggered Lambda: read new CloudTrail log files and store Identity Center user events.
+"""SQS-triggered Lambda: read new CloudTrail log files and store user events.
 
 Each SQS message body is an EventBridge "Object Created" event for the log bucket.
 Failures are reported per message (ReportBatchItemFailures) so only failed files are retried.
@@ -133,7 +133,8 @@ def process_object(bucket: str, key: str, deps: dict[str, Any] | None = None) ->
     summaries: dict[str, dict[str, Any]] = defaultdict(
         lambda: {"count": 0, "accounts": set(), "first": None, "last": None, "userId": None}
     )
-    records = list(normalize_log(body, raw_key=key, retention_days=retention))
+    include_iam = os.environ.get("TRACK_IAM_USERS", "true").lower() != "false"
+    records = list(normalize_log(body, raw_key=key, retention_days=retention, include_iam=include_iam))
     # First pass: learn user ID -> name from records that carry both (assumed-role events),
     # so portal/sign-in events that only carry the ID resolve without a lookup.
     names: dict[str, str] = {}
@@ -166,7 +167,11 @@ def process_object(bucket: str, key: str, deps: dict[str, Any] | None = None) ->
         return 0
     _batch_write(deps["ddb"], deps["table"].name, list(items.values()))
     for user, s in summaries.items():
-        profile = directory.profile(s["username"], s.get("userId")) if directory.enabled else {}
+        local = keys.local_display_name(user)
+        if local:
+            profile: dict[str, Any] = {"displayName": local}
+        else:
+            profile = directory.profile(s["username"], s.get("userId")) if directory.enabled else {}
         if s.get("userId") and not profile.get("userId"):
             profile["userId"] = s["userId"]
         _update_user(deps["table"], user, s, profile, retention)
