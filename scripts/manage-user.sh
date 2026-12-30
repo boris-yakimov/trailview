@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
-# Manage local trailview (Cognito) users. Requires "localUsers.enabled": true in the config.
+# Manage local trailview (Cognito) users. Run with credentials for the account trailview is deployed in.
 #
-#   AWS_PROFILE=<log-archive> scripts/manage-user.sh create  <email>   # emails a temporary password
-#   AWS_PROFILE=<log-archive> scripts/manage-user.sh reset   <email>   # new temporary password by email
-#   AWS_PROFILE=<log-archive> scripts/manage-user.sh disable <email>
-#   AWS_PROFILE=<log-archive> scripts/manage-user.sh delete  <email>
-#   AWS_PROFILE=<log-archive> scripts/manage-user.sh list
+#   scripts/manage-user.sh create  <email>   # emails a temporary password
+#   scripts/manage-user.sh reset   <email>   # new temporary password by email
+#   scripts/manage-user.sh disable <email>
+#   scripts/manage-user.sh delete  <email>
+#   scripts/manage-user.sh list
+#
+# Region: AWS_REGION, else your CLI default. Stack name: TRAILVIEW_STACK (default TrailviewStack).
 #
 # On first sign-in the user sets a new password and, with MFA required, enrolls an authenticator app.
 # Cognito's default email sender is limited to 50 emails per day; check spam if the invite doesn't arrive.
 set -euo pipefail
 
-REGION="${AWS_REGION:-eu-central-1}"
-POOL_ID=$(aws cloudformation describe-stacks --region "$REGION" --stack-name TrailviewStack \
+REGION="${AWS_REGION:-${AWS_DEFAULT_REGION:-$(aws configure get region || true)}}"
+[[ -n "$REGION" ]] || { echo "set AWS_REGION to the region trailview is deployed in" >&2; exit 1; }
+STACK="${TRAILVIEW_STACK:-TrailviewStack}"
+POOL_ID=$(aws cloudformation describe-stacks --region "$REGION" --stack-name "$STACK" \
   --query 'Stacks[0].Outputs[?OutputKey==`UserPoolId`].OutputValue' --output text)
-[[ "$POOL_ID" =~ ^[a-z0-9-]+_[A-Za-z0-9]+$ ]] || { echo "TrailviewStack UserPoolId not found in $REGION" >&2; exit 1; }
+[[ "$POOL_ID" =~ ^[a-z0-9-]+_[A-Za-z0-9]+$ ]] || { echo "$STACK UserPoolId not found in $REGION" >&2; exit 1; }
 
 cmd="${1:-}"; email="${2:-}"
 need_email() { [[ "$email" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] || { echo "a valid email is required" >&2; exit 2; }; }
