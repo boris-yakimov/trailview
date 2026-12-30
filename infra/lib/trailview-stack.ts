@@ -31,9 +31,13 @@ import {
 import type { Construct } from "constructs";
 import { DEFAULT_TAGS, localUsersEnabled, type TrailviewConfig, trailKeyPrefix } from "./config.js";
 import { viewerRequestCode } from "./ip-allowlist.js";
+import { type ReleaseOptions, releaseAssets, releaseParameters } from "./release.js";
 
 export interface TrailviewStackProps extends StackProps {
-  config: TrailviewConfig;
+  /** Deployment configuration. Required unless `release` is set (then the settings are template parameters). */
+  config?: TrailviewConfig;
+  /** Build the standalone CloudFormation release (use with ReleaseSynthesizer). */
+  release?: ReleaseOptions;
   /** Built SPA directory (web/dist). */
   webAssetPath: string;
   /** Python sources (services/src). */
@@ -51,11 +55,13 @@ export class TrailviewStack extends Stack {
 
   constructor(scope: Construct, id: string, props: TrailviewStackProps) {
     super(scope, id, props);
-    const c = props.config;
+    const rel = props.release ? releaseParameters(this) : undefined;
+    const c = rel?.config ?? props.config;
+    if (!c) throw new Error("TrailviewStack needs config or release");
     const destroy = c.removalPolicy === "destroy";
     const removalPolicy = destroy ? RemovalPolicy.DESTROY : RemovalPolicy.RETAIN;
-    const retentionDays = c.retentionDays ?? 90;
-    const prefix = trailKeyPrefix(c);
+    const retentionDays = rel?.retentionDays ?? String(c.retentionDays ?? 90);
+    const prefix = rel?.prefix ?? trailKeyPrefix(c);
     const servicesPath = props.servicesPath ?? path.resolve(import.meta.dirname, "..", "..", "services", "src");
 
     const tags = c.tags ?? DEFAULT_TAGS;
@@ -121,7 +127,7 @@ export class TrailviewStack extends Stack {
         TABLE_NAME: table.tableName,
         LOG_BUCKET: c.logBucketName,
         LOG_PREFIX: prefix,
-        RETENTION_DAYS: String(retentionDays),
+        RETENTION_DAYS: retentionDays,
       },
     };
     const logGroup = (name: string) =>
@@ -168,7 +174,7 @@ export class TrailviewStack extends Stack {
         LOOKUP_ROLE_ARN: c.lookupRoleArn ?? "",
         IDENTITY_STORE_ID: ic.identityStoreId ?? "",
         IDENTITY_CENTER_REGION: ic.region ?? "",
-        TRACK_IAM_USERS: String(c.trackIamUsers ?? true),
+        TRACK_IAM_USERS: rel?.trackIamUsers ?? String(c.trackIamUsers ?? true),
       },
     });
     table.grantReadWriteData(ingestFn);
@@ -472,5 +478,7 @@ export class TrailviewStack extends Stack {
     out("IngestRoleArn", ingestRole.roleArn);
     out("ApiRoleArn", apiRole.roleArn);
     out("ApiEndpoint", api.apiEndpoint);
+
+    if (props.release) releaseAssets(this, props.release);
   }
 }
