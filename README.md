@@ -4,6 +4,10 @@ trailview turns your CloudTrail logs into a per-user activity timeline. For ever
 the accounts and roles (Identity Center permission sets) they used, every API call, and S3 object access,
 grouped by day and session, with creates, changes and deletes highlighted.
 
+![Screen recording of the trailview UI: finding a user, reading their day as sessions, filtering to deletes, and opening the raw CloudTrail event behind a change](site/public/demo.gif)
+
+*Demo data: the users, accounts and events are fictional. [Higher-quality MP4 version](site/public/demo.mp4).*
+
 It works with a single AWS account or a whole AWS Organization. It records IAM Identity Center users,
 IAM users and the root user, and ignores roles used by services and workloads.
 
